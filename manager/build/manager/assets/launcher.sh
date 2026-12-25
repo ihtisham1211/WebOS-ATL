@@ -48,10 +48,11 @@ L=$R/nr.log
 o() { echo "$(up) $*" >> "$L"; }
 o "start $ID uid $(id -u) $(awk '/MemAvailable/{printf "avail=%dMB", $2/1024}' /proc/meminfo)${XENV:+ extra logging}"
 rec "{\"ev\": \"start\", \"t\": $(date +%s), \"up\": $(up), \"extra\": $XL}"
+# not started: the toast, and the end of this run in runs.log (without it the manager takes the app for running)
+refuse() { toast "ATL WebOS: $1"; rec "{\"ev\": \"end\", \"t\": $(date +%s), \"up\": $(up), \"how\": \"not started: $1\"}"; exit 1; }
 if [ ! -x "$M/rt/AppRun" ]; then
 	o "the ATL WebOS manager (@MANAGER@) with the runtime is not installed"
-	toast "ATL WebOS: $(title) needs the manager — reinstall ATL WebOS to use it"
-	exit 1
+	refuse "$(title) needs the manager — reinstall ATL WebOS to use it"
 fi
 # the shared runtime link is a singleton in sticky /tmp: a removed manager can leave it dangling at a deleted rt,
 # and this app's user cannot unlink another user's link. AppRun would fail on a missing ld-linux; say so instead.
@@ -59,8 +60,7 @@ if [ -L /tmp/atlnr/atl ] && [ ! -e /tmp/atlnr/atl ]; then
 	rm -f /tmp/atlnr/atl 2>/dev/null
 	if [ -L /tmp/atlnr/atl ]; then
 		o "/tmp/atlnr/atl is dangling (a removed manager's runtime link) and cannot be replaced — restart the TV"
-		toast "ATL WebOS: $(title) cannot start — restart the TV, then open ATL WebOS"
-		exit 1
+		refuse "$(title) cannot start — restart the TV, then open ATL WebOS"
 	fi
 fi
 # USB storage (rules 2 and 3): app.apk and the ART cache may live on a USB stick, as symlinks to it.
@@ -69,8 +69,7 @@ fi
 # to exist".
 if [ -L "$D/app.apk" ] && [ ! -e "$D/app.apk" ]; then
 	o "app.apk is a dangling symlink (the USB drive is not mounted)"
-	toast "ATL WebOS: $(title) is on a USB drive — plug the USB drive in again"
-	exit 1
+	refuse "$(title) is on a USB drive — plug the USB drive in again"
 fi
 # Rule 2 safety net: ART writing straight onto USB makes 0-byte cache files. If the USB cache holds
 # any, the cache is unusable — refuse so the manager page can offer the move back to internal.
@@ -78,8 +77,7 @@ if [ -L "$R/home/.cache/art/arm" ]; then
 	ZERO=$(find -L "$R/home/.cache/art/arm" -type f -size 0c 2>/dev/null | head -1)
 	if [ -n "$ZERO" ]; then
 		o "USB ART cache holds 0-byte files ($ZERO) — refusing to start; move the app back to internal storage"
-		toast "ATL WebOS: $(title) needs moving back to internal storage — open ATL WebOS"
-		exit 1
+		refuse "$(title) needs moving back to internal storage — open ATL WebOS"
 	fi
 fi
 # install-time preparation: the manager compiled this app's code at install (run/home/.cache/art/arm/.atl-prep names
@@ -112,8 +110,7 @@ fi
 FREE=$(df -k "$R" 2>/dev/null | awk 'NR==2 {print int($4/1024)}')
 if [ -n "$FREE" ] && [ "$FREE" -lt 8 ]; then
 	o "only $FREE MB free on the app storage: not starting"
-	toast "ATL WebOS: not enough free space to start $(title) ($FREE MB free) - remove an app in ATL WebOS"
-	exit 1
+	refuse "not enough free space to start $(title) ($FREE MB free) - remove an app in ATL WebOS"
 fi
 # settings: run/settings.conf (written by the manager's page) over the defaults in apk.conf
 cv() { v=$(sed -n "s/^$1=//p" "$R/settings.conf" 2>/dev/null | head -1); [ -n "$v" ] || v=$(sed -n "s/^$1=//p" "$D/apk.conf" 2>/dev/null | head -1); echo "$v"; }
@@ -134,6 +131,21 @@ rm -f "$S"  # the last run's: it stays, and the wait below would take it for the
 # hardware video (HWDEC=0 in the app's settings: software decoding): atlvdec = this app's bin/run, socket V; the
 # window is exported (XDGSHIM_EXPORT) so the helper can place the video plane under it and xdgshim cuts the hole
 V=/tmp/xdg/atlvdec-$(echo "$ID" | tr . -)
+# a rooted TV: Homebrew Channel starts bin/run as this app's root helper (native/atlvdec/rootd.c: game controllers, USB
+# devices if the app's settings allow them, CPU speed). Everything started below inherits its priority, so it is waited
+# for, 2 s at most. Homebrew Channel leaves /tmp/webosbrew_startup when it starts as root at boot: a TV without it skips this. ATL_ROOTD is set after an exec of this script: still there
+if [ -z "${ATL_ROOTD:-}" ] && [ -f /tmp/webosbrew_startup ]; then
+	export ATL_ROOTD=$V.root
+	rm -f "$ATL_ROOTD"
+	HB="{\"command\":\"'$D/bin/run' --rootd '$ATL_ROOTD' $(id -u) $$ $([ "$(cv ENV_ATL_USB)" = 1 ] && echo 1 || echo 0) >/dev/null 2>&1 &\"}"
+	( for b in luna-send-pub luna-send; do
+		command -v $b >/dev/null 2>&1 || continue
+		$b -n 1 luna://org.webosbrew.hbchannel.service/exec "$HB" 2>&1 | head -c 300 & sleep 5; kill $! 2>/dev/null
+		[ -S "$ATL_ROOTD" ] && break
+	done ) < /dev/null >> "$L" 2>&1 &
+	i=0; while [ ! -S "$ATL_ROOTD" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i+1)); done
+	o "root helper: $([ -S "$ATL_ROOTD" ] && echo running || echo "none after 2 s (Homebrew Channel did not start it)")"
+fi
 VDEC=
 if [ "$HW" != 0 ] && [ -x "$D/bin/run" ] && [ -f "$D/bin/run.sh" ] && [ "$(head -c 4 "$D/bin/run")" = "$(printf '\177ELF')" ]; then
 	rm -f "$V.winid" "$V.winid.region"
@@ -143,12 +155,17 @@ if [ "$HW" != 0 ] && [ -x "$D/bin/run" ] && [ -f "$D/bin/run.sh" ] && [ "$(head 
 		"$D/bin/run" "$V" 2>> "$R/vdec.log" &
 	VDEC=$!
 	o "hardware video helper pid $VDEC"
-	HWENV="ATL_HWDEC=1 ATL_HWDEC_SOCK=$V ATL_HWDEC_CAPS=$R/hwcaps.json"
+	HWENV="ATL_AWAKE=$V.awake ATL_HWDEC=1 ATL_HWDEC_SOCK=$V ATL_HWDEC_CAPS=$R/hwcaps.json"
 	SHENV="XDGSHIM_EXPORT=$V.winid XDGSHIM_NOOPAQUE=1"
 	if grep -q '^video-hole=clear' "$M/rt/atl/FEATURES" 2>/dev/null; then SHENV="$SHENV XDGSHIM_HOLE=clear"; fi
 else
 	HWENV=; SHENV=
 	o "hardware video off"
+	if [ "$(head -c 4 "$D/bin/run" 2>/dev/null)" = "$(printf '\177ELF')" ]; then  # still the screen saver guard
+		env APPID=$ID ATLVDEC_GUARD_ONLY=1 "$D/bin/run" "$V" 2>> "$R/vdec.log" &
+		VDEC=$!
+		HWENV="ATL_AWAKE=$V.awake"
+	fi
 fi
 # WebViews on the TV's own web engine (LG's libcbe.so, the Chromium webOS runs its web apps on): the app's bin/run
 # with libatlcbe.so next to it is the engine helper, started by ATL at the first WebView (android.webkit.CbeEngine);
@@ -225,7 +242,7 @@ fi
 # such as Anilife can position startup dialogs before GTK's first resize.
 TVSIZE=
 if grep -qx 'LEANBACK=1' "$D/apk.conf"; then
-    export ATL_FORCE_FULLSCREEN=1 ATL_DISABLE_WINDOW_DECORATIONS=1
+    export ATL_LEANBACK=1 ATL_FORCE_FULLSCREEN=1 ATL_DISABLE_WINDOW_DECORATIONS=1
     TVSIZE="-w 1920 -h 1080"
 fi
 GT0=$(up)
@@ -256,7 +273,7 @@ fi
 ( while sleep 60; do trim; cbetrim; [ "$GPUENV" = ATL_GPU_WL=1 ] && rm -f "$R/gpu-failed"; done ) < /dev/null > /dev/null 2>&1 &
 TRIM=$!
 # the helper must not outlive the app: one stuck in NDL holds the TV's only video decoder
-vstop() { [ -n "$VDEC" ] || return; kill $VDEC 2>/dev/null; i=0; while kill -0 $VDEC 2>/dev/null && [ $i -lt 30 ]; do sleep 0.2; i=$((i+1)); done; kill -9 $VDEC 2>/dev/null; rm -f "$V" "$V.winid" "$V.winid.region"; }
+vstop() { [ -n "$VDEC" ] || return; kill $VDEC 2>/dev/null; i=0; while kill -0 $VDEC 2>/dev/null && [ $i -lt 30 ]; do sleep 0.2; i=$((i+1)); done; kill -9 $VDEC 2>/dev/null; rm -f "$V" "$V.a" "$V.awake" "$V.playing" "$V.winid" "$V.winid.region"; }
 stop() { o "$1"; rec "{\"ev\": \"end\", \"t\": $(date +%s), \"up\": $(up), \"how\": \"closed (stopped by webOS: $1)\"}"; kill $TRIM 2>/dev/null; kill $ATL 2>/dev/null; sleep 1; kill -9 $ATL 2>/dev/null; kill $SHIM 2>/dev/null; vstop; exit 0; }
 trap 'stop TERM' TERM
 trap 'stop INT' INT
