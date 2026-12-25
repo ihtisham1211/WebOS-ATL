@@ -43,17 +43,17 @@ with tempfile.TemporaryDirectory() as d:
     os.chmod(d, 0o755)
     exe, gov = d + "/rootd", d + "/gov"
     open(d + "/main.c", "w").write('#include "%s/rootd.h"\n#include <stdarg.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\n'
-        '/* EVIOCGBIT(EV_KEY): event250 has BTN_GAMEPAD, event251 the letter A */\n'
+        '/* EVIOCGBIT(EV_KEY): event250 has BTN_GAMEPAD, event251 the letter A, event252 every key (LG remote) */\n'
         'int fake_ioctl(int fd, unsigned long r, ...) { (void)r; va_list a; va_start(a, r); unsigned char *k = va_arg(a, unsigned char *); va_end(a);\n'
         'char l[40], p[99] = ""; snprintf(l, 40, "/proc/self/fd/%%d", fd); if (readlink(l, p, 98) < 0) return -1;\n'
-        'if (strstr(p, "event250")) k[0x130 / 8] = 1; else k[30 / 8] = 64; return 0; }\n'
+        'if (strstr(p, "event252")) memset(k, 255, 0x2ff / 8); else if (strstr(p, "event250")) k[0x130 / 8] = 1; else k[30 / 8] = 64; return 0; }\n'
         'int main(int c, char **v) { return rootd_main(c, v); }\n' % HERE)
     subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
     open(gov, "w").write("ondemand")  # a file is not cut by a shorter write as sysfs is: compared by its start
     bus = "/dev/bus/usb/250"
     os.makedirs(bus)
     os.makedirs("/dev/input", exist_ok=True)
-    pads = ["/dev/input/event250", "/dev/input/event251"]
+    pads = ["/dev/input/event250", "/dev/input/event251", "/dev/input/event252"]
     try:
         for f in pads:
             open(f, "x").write("pad")
@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory() as d:
         check("webcam", ask(sock, bus + "/001") == "0 fd 1201", ask(sock, bus + "/001"))
         check("game controller", ask(sock, "/dev/input/event250") == "0 fd 7061", ask(sock, "/dev/input/event250"))
         check("keyboard: refused", ask(sock, "/dev/input/event251") == "-13", ask(sock, "/dev/input/event251"))
+        check("the TV's remote: refused", ask(sock, "/dev/input/event252") == "-13", ask(sock, "/dev/input/event252"))
         for name, path in (("drive", "/002"), ("hub", "/003"), ("a drive in a composite device", "/004"), ("no descriptors", "/005")):
             check(name + ": refused", ask(sock, bus + path) == "-13", ask(sock, bus + path))
         check("link: refused", ask(sock, bus + "/006") == "-40", ask(sock, bus + "/006"))

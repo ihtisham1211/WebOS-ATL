@@ -4,7 +4,7 @@ Release notes: the section of a version is the text of its GitHub release.
 
 ## Unreleased
 
-- **Game controllers work in apps.** Controllers connected to the TV by USB or Bluetooth reach apps as on Android, several at once, with sticks, triggers and rumble, and can be plugged in while an app runs. In apps that do not know controllers, the stick and D-pad move the focus, A is OK and B is back. The TV must let apps read its input devices: this could not be checked on a TV yet.
+- **Game controllers work in apps.** Controllers connected to the TV by USB or Bluetooth reach apps as on Android, several at once, with sticks, triggers and rumble, and can be plugged in while an app runs. In apps that do not know controllers, the stick and D-pad move the focus, A is OK and B is back. A TV can keep its input devices from apps (an OLED83C6 does): there they need root, see below. Not tried with a real controller yet.
 - **The remote reaches more of the screen.** Text fields, check boxes, switches, sliders and drop-down lists take the focus, sliders move with LEFT and RIGHT, and a drop-down list opens with OK. When the focused item disappears, the focus stays at its place instead of going back to the start. Lists are entered at the top, not some rows down.
 - **The focused card stands out in Android TV apps.** The zoom of the focused card, which most of them use, was never drawn.
 - **The next video no longer stays black.** A video opened within seconds of another one, with a different kind of sound (44.1 kHz, mono) or none, had sound but no picture. HDR video after SDR video of the same size was shown without its HDR data, and a TV that refused the player's sound setup late showed nothing: it now uses the TV's other decoder. After a gap in the sound, the next video could also start up to a second out of step.
@@ -21,6 +21,14 @@ Release notes: the section of a version is the text of its GitHub release.
 - **USB drives.** Moving an app to a FAT or exFAT stick no longer fails, the originals are deleted only once the copy is on the stick, an app is found again when the stick gets another device name, and an update of an app on USB no longer keeps its old compiled code.
 - **The manager is more exact.** Reinstall and Uninstall work for apps with an apostrophe in the title, an install is reported only when it is complete, an app that could not start no longer counts as running, plain APKs with other files inside are no longer taken for bundles, and `universal.apk` bundles install.
 - **Going Home no longer drops an app at once** after it had been away longer than the limit before, and video no longer keeps 64 picture buffers open.
+
+## 0.2.253
+
+- **Hidden animations no longer slow an app down.** A loading animation that went on behind the finished page redrew the whole screen about 70 times a second and kept one CPU core busy.
+- **Pictures fill their cards.** In apps that reuse the memory of earlier pictures, some covers filled only a corner of their card or did not appear.
+- **Smoother lists and animations.** Only the parts of the screen that changed are drawn again. On one TV a list with small animations went from 18 to 33 frames a second, with less work for the CPU.
+- **Sound and pictures take less CPU time.** Sound decodes 4 to 25 times as fast, JPEG and WebP pictures twice as fast and PNG a third faster.
+- **A smaller package:** 94 MB to download and 205 MB installed, instead of 114 and 256 MB. Files that nothing on the TV reads are left out.
 
 ## 0.2.252
 

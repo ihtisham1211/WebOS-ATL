@@ -36,11 +36,14 @@ static int usb_on;
 static volatile sig_atomic_t stop;
 static void on_stop(int s) { (void)s; stop = 1; }
 
-/* a game controller: it has a button of BTN_JOYSTICK..BTN_THUMBR */
+/* a game controller: it has a button of BTN_JOYSTICK..BTN_THUMBR, and no KEY_A: a keyboard, and LG's own nodes (the remote
+ * "LGE RCU"), which claim every key there is */
 static int is_pad(int fd)
 {
 	unsigned char k[KEY_CNT / 8 + 1] = {0};
 	if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(k)), k) < 0)
+		return 0;
+	if (k[KEY_A / 8] & 1 << KEY_A % 8)
 		return 0;
 	return k[BTN_JOYSTICK / 8] | k[BTN_JOYSTICK / 8 + 1] | k[BTN_GAMEPAD / 8] | k[BTN_GAMEPAD / 8 + 1];
 }

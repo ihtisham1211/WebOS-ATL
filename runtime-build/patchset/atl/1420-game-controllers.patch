@@ -15,7 +15,7 @@ as before, with one line in the log. ATL_GAMEPAD=0 turns it off.
  src/api-impl-jni/app/android_app_Activity.c   | 118 +++++
  src/api-impl/android/app/Activity.java        |  10 +-
  src/api-impl/android/atl/ATLTv.java           |   2 +
- src/api-impl/android/atl/AtlGamepads.java     | 500 ++++++++++++++++++
+ src/api-impl/android/atl/AtlGamepads.java     | 502 ++++++++++++++++++
  src/api-impl/android/atl/DpadFocus.java       |  20 +-
  .../android/hardware/input/InputManager.java  |   5 +
  src/api-impl/android/os/Vibrator.java         |   8 +-
@@ -24,7 +24,7 @@ as before, with one line in the log. ATL_GAMEPAD=0 turns it off.
  src/api-impl/android/view/MotionEvent.java    |  25 +-
  src/api-impl/meson.build                      |   1 +
  src/libandroid/input.c                        |  55 +-
- 14 files changed, 835 insertions(+), 12 deletions(-)
+ 14 files changed, 837 insertions(+), 12 deletions(-)
  create mode 100644 src/api-impl-jni/android_atl_AtlGamepads.c
  create mode 100644 src/api-impl/android/atl/AtlGamepads.java
 
@@ -306,7 +306,7 @@ new file mode 100644
 index 0000000..f01b264
 --- /dev/null
 +++ b/src/api-impl/android/atl/AtlGamepads.java
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,502 @@
 +package android.atl;
 +
 +import android.app.Activity;
@@ -478,6 +478,8 @@ index 0000000..f01b264
 +			String dir = SYSFS + "/" + node + "/device/";
 +			long[] key = bits(line(dir + "capabilities/key")), abs = bits(line(dir + "capabilities/abs"));
 +			if (!bit(key, 0x130) && !(bit(key, 0x120) && bit(abs, 0) && bit(abs, 1))) /* BTN_GAMEPAD, or BTN_JOYSTICK with a stick */
++				return null;
++			if (bit(key, 30)) /* KEY_A too: a keyboard, or one of LG's own nodes (the remote "LGE RCU"), which claim every key there is */
 +				return null;
 +			int[] info = new int[ABS_COUNT * 5];
 +			int fd = nativeOpen(DEV + "/" + node, info);

@@ -75,10 +75,8 @@ How the parts work together: [HOW-IT-WORKS.md](HOW-IT-WORKS.md).
 - D-pad focus like Android TV: the arrows move between buttons and OK presses them.
 - Pointer mode for phone-style apps: the Magic Remote points and clicks. The red key switches between the two.
 - The LG on-screen keyboard opens in text fields.
-- Game controllers (USB or Bluetooth) reach apps as on Android, if the TV lets apps read its input devices (not
-  checked on a TV yet).
-
-**Storage and upkeep**
+- Game controllers (USB or Bluetooth) reach apps as on Android, where the TV lets apps read its input devices or is
+  rooted (not tried with a real controller yet).
 - Experimental: an app's files can move to a USB stick (FAT32, exFAT or NTFS) to save the TV's internal space.
 - [Per-app settings](#per-app-settings) for the remote, video, drawing, startup and storage.
 - "Get report" packs an app's logs into one file (with a QR code) for bug reports.
@@ -109,7 +107,7 @@ to 9 have not been tested on real hardware yet. Reports are welcome.
 ## Install
 
 **You need:** an LG webOS TV with Developer Mode on, about 400 MB of free internal storage for the install (the
-manager takes about 245 MB), and a phone or PC on the same network.
+manager takes about 205 MB), and a phone or PC on the same network.
 
 1. Turn on Developer Mode: install LG's **Developer Mode** app from the LG Content Store, sign in with an LG
    developer account and switch Dev Mode on (the TV restarts).

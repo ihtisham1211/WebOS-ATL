@@ -14,7 +14,7 @@ if [ -n "$ROOTED" ]; then
 	. "$HERE/../rooted.sh"; mkdir -p $H/root/dev/input $D; ln -s $H/root/dev/input $D/dev; root_helper 0
 	NENV="$NENV ATL_ROOTD=$H/root/s"; IN=/dev/input
 fi
-f add event3 keyboard; f add event4 xbox
+f add event0 lgrcu; f add event3 keyboard; f add event4 xbox
 env -u WAYLAND_DISPLAY LD_PRELOAD=$H/fakeabs.so $NENV ATL_INPUT_SYSFS=$D/sys ATL_INPUT_DEV=${IN:-$D/dev} GDK_BACKEND=x11 HOME=$H/home ANDROID_APP_DATA_DIR=$H/data GSK_RENDERER=cairo ATL_GL=sw ATL_IS_TELEVISION=1 ATL_DENSITY=160 GIO_EXTRA_MODULES= setsid sh $RT/AppRun $JIT -w 1920 -h 1080 $H/app/app.apk >> $H/app.log 2>&1 </dev/null &
 n=0; while [ $n -lt 60 ] && ! grep -aq "PT READY" $H/app.log; do sleep 1; n=$((n+1)); done; sleep 3
 xdotool windowfocus $(xdotool search --onlyvisible --name . | tail -1); xdotool mousemove 1910 1070; sleep 1
@@ -38,4 +38,5 @@ s "unplugged with A held" f send event4 1:0x130:1 w0.2; f unplug event4; sleep 1
 s "remote still works" $XKEY 116 80; $XKEY 36 80; sleep 0.5
 echo "PT ===== end" >> $H/app.log
 end '^ *(PT|I/AtlGame|W/AtlGame)'
+grep -q 'LGE RCU' "$OUT" && { echo "FAIL: the TV's remote is taken for a controller"; exit 1; }
 grep -E '===|click|item|menu' "$OUT" | diff "$HERE/expected.txt" - && echo PASS || { echo FAIL; exit 1; }

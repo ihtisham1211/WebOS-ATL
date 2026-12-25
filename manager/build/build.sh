@@ -73,6 +73,12 @@ chmod 644 "$RT/atl/sys/lib/libavcodec.so.61" "$RT/atl/sys/lib/libavutil.so.59" "
 for l in libavcodec.so.61 libavutil.so.59 libswscale.so.8 libswresample.so.5 libavformat.so.61; do
   arm-linux-gnueabi-readelf -d "$RT/atl/sys/lib/$l" | grep -q "(SONAME).*\\[$l\\]" || { echo "ffmpeg $l SONAME mismatch" >&2; exit 1; }
 done
+# apps' JPEG, WebP and PNG decoding with NEON (runtime-build/build/32/bmpfix/) in place of the image's
+ATL32_CONTAINER=$C bash "$TOP/runtime-build/build/32/bmpfix/bmpfix.sh" build "$W/bmpfix"
+cp "$W/bmpfix/libatlbmpfix.so" "$RT/atl/lib/java/dex/android_translation_layer/natives/libatlbmpfix.so"
+# GTK's matrices with the ARMv7 floating point unit (runtime-build/build/32/graphene/) in place of Debian's
+ATL32_CONTAINER=$C bash "$TOP/runtime-build/build/32/graphene/graphene.sh" build "$W/graphene"
+cp "$W/graphene/libgraphene-1.0.so.0" "$RT/atl/sys/lib/libgraphene-1.0.so.0"
 ( cd "$RT/atl/sys/lib"
   # libraries only Debian's FFmpeg used
   for l in libOpenCL.so.1 libSvtAv1Enc.so.2 libaom.so.3 libbrotlienc.so.1 libcodec2.so.1.2 libgomp.so.1 libgsm.so.1 libjxl.so.0.11 libjxl_cms.so.0.11 libjxl_threads.so.0.11 liblcms2.so.2 libopenjp2.so.7 librav1e.so.0.7 libshine.so.3 libsnappy.so.1 libsoxr.so.0 libspeex.so.1 libtheoradec.so.1 libtheoraenc.so.1 libtwolame.so.0 libva-drm.so.2 libva-x11.so.2 libva.so.2 libvdpau.so.1 libvpx.so.9 libwebpmux.so.3 libx264.so.164 libx265.so.215 libxvidcore.so.4 libzvbi.so.0; do rm -f "$l" "$l".*; done
@@ -85,6 +91,15 @@ done
   # The a52 ALSA plugin is an AC3 encoder, useless without FFmpeg's encoders.
   rm -f libsoup-3.0.so.0 alsa-lib/libasound_module_pcm_a52.so
 )
+# Libraries of WebKitGTK and Debian's FFmpeg that nothing loads without them, and JACK: its ALSA plugin has no server
+# to talk to on a TV.
+( cd "$RT/atl/sys/lib"
+  rm -f libmanette-0.2.so.0 libevdev.so.2 libxslt.so.1 libseccomp.so.2 libunibreak.so.6 libxcb-glx.so.0
+  rm -f alsa-lib/libasound_module_pcm_jack.so ../share/alsa/alsa.conf.d/50-jack.conf libjack.so.0 libdb-5.3.so
+)
+# Tools of the Java build
+rm -f "$RT/atl/framework/dx.jar" "$RT/atl/lib/java/dx.jar" "$RT/atl/lib/java/core-junit_classes.jar" "$RT/atl/lib/java/junit-runner_classes.jar"
+rmdir "$RT/atl/framework"
 # The per-type MIME XML files only hold descriptions; lookups use mime.cache and the files
 # at the top of share/mime/.
 rm -f "$RT/atl/sys/share/mime/"*/*.xml
@@ -96,6 +111,30 @@ M=$(python3 "$Z/needed.py" "$RT/atl" | grep -v -e "^libjavascriptcore" -e "^libw
 [ -z "$M" ] || { echo "missing NEEDED libraries:"; echo "$M"; exit 1; }
 python3 "$Z/prepare_runtime.py" "$RT"
 sh -n "$RT/AppRun"
+python3 "$Z/slim.py" align "$RT/atl/lib/java/dex/android_translation_layer/framework-res.apk"
+# ICU data without what no code of the runtime reads (slim.py). The library holds nothing but the data.
+ICU=$(cd "$RT/atl/sys/lib" && ls libicudata.so.*)
+python3 "$Z/slim.py" icu "$RT/atl/sys/lib/$ICU" "$W/icudt.dat"
+docker exec "$C" sh -c 'rm -rf /tmp/nrb-icu; mkdir /tmp/nrb-icu'
+docker cp "$W/icudt.dat" "$C":/tmp/nrb-icu/icudt.dat
+docker exec -e LIB="$ICU" -e SYM="icudt${ICU##*.}_dat" "$C" sh -ec '
+  cd /tmp/nrb-icu
+  printf ".section .rodata\n.balign 16\n.globl %s\n.type %s, %%object\n%s:\n.incbin \"icudt.dat\"\n.size %s, .-%s\n.section .note.GNU-stack,\"\",%%progbits\n" "$SYM" "$SYM" "$SYM" "$SYM" "$SYM" > icu.s
+  gcc -shared -nostdlib -Wl,-soname,"$LIB" -Wl,-z,max-page-size=4096 -o "$LIB" icu.s
+'
+docker cp "$C":/tmp/nrb-icu/"$ICU" "$W/$ICU"
+docker exec "$C" rm -rf /tmp/nrb-icu
+arm-linux-gnueabi-readelf -d "$W/$ICU" | grep -q "(SONAME).*\\[$ICU\\]" || { echo "$ICU: SONAME mismatch" >&2; exit 1; }
+arm-linux-gnueabi-readelf -sW "$W/$ICU" > "$W/syms-icu.txt"
+grep -q " icudt${ICU##*.}_dat$" "$W/syms-icu.txt" || { echo "$ICU: no data symbol" >&2; exit 1; }
+install -m 644 "$W/$ICU" "$RT/atl/sys/lib/$ICU"
+# The symbol tables of ART and wolfSSL. Exported names stay for crash reports, and the runtime image (rt/IMAGE) has
+# the complete libraries.
+( cd "$RT/atl"
+  for f in bin/.elf/dex2oat lib/art/libart.so lib/art/libart-compiler.so lib/art/libart-dexlayout.so lib/libvixl.so.* lib/libwolfssl.so.*; do
+    [ -L "$f" ] || arm-linux-gnueabi-strip --strip-unneeded "$f"
+  done
+)
 mkdir -p /tmp/atlnr; ln -sfn "$RT/atl" /tmp/atlnr/atl
 NR_RT=$RT NR_BI=$W/bi sh "$Z/bootimage.sh"
 cp "$W"/bi/boot*.art "$W"/bi/boot*.oat "$W"/bi/boot*.vdex "$RT/atl/lib/java/dex/art/oat/arm/"
@@ -159,8 +198,11 @@ docker exec "$C" sh /tmp/mkpy3.sh >/dev/null
 # Pack the stdlib into a .pyc zip (pyz.py). It has to run with the same python3.13 that mkpy3.sh
 # packages, so the bytecode magic matches.
 docker cp "$Z/pyz.py" "$C":/tmp/pyz.py
-docker exec "$C" /usr/bin/python3.13 /tmp/pyz.py
-docker exec "$C" rm -f /tmp/pyz.py
+docker exec "$C" sh -c 'rm -rf /tmp/pyz-src; mkdir /tmp/pyz-src'
+sh "$Z/stage-manager.sh" "$W/pyz-src"   # the scripts whose imports it follows
+docker cp "$W/pyz-src/." "$C":/tmp/pyz-src/
+docker exec "$C" /usr/bin/python3.13 /tmp/pyz.py /tmp/pyz-src
+docker exec "$C" rm -rf /tmp/pyz.py /tmp/pyz-src
 docker exec "$C" rm -rf /tmp/py3.tgz; docker exec "$C" tar czf /tmp/py3.tgz -C /tmp py3
 docker cp "$C":/tmp/py3.tgz "$W/py3.tgz"; mkdir -p "$W/py3x"; tar xzf "$W/py3.tgz" -C "$W/py3x"
 docker exec "$C" rm -rf /tmp/mkpy3.sh /tmp/py3.tgz
@@ -198,7 +240,6 @@ same_file() {
     rm "$1"; ln -s "$2" "$1"
   fi
 }
-same_file "$S/rt/atl/framework/dx.jar" ../lib/java/dx.jar
 same_file "$S/bin/py3/lib/cacert.pem" ../../../rt/atl/sys/etc/ssl/certs/ca-certificates.crt
 for suffix in xml extras.xml lst; do
   same_file "$S/rt/atl/sys/share/X11/xkb/rules/base.$suffix" "evdev.$suffix"
@@ -212,17 +253,14 @@ for l in libatomic.so.1 libbz2.so.1.0 libc.so.6 libcrypto.so.3 libexpat.so.1 lib
     echo "py3 lib $l differs from the runtime copy (kept, not deduped)" >&2
   fi
 done
-rm -f "$S/bin/py3/lib/python3.13/lib-dynload/_test"*.so "$S/bin/py3/lib/python3.13/lib-dynload/_ctypes_test"*.so
-# Optional terminal and UUID extensions depend on libraries absent on TV.
-# Python's uuid module has a portable fallback. Keep ctypes for the companion.
-for mod in _curses _curses_panel readline _uuid; do
-  rm -f "$S/bin/py3/lib/python3.13/lib-dynload/$mod."*.so
-done
-for lib in libffi.so.8 libdb-5.3.so libsqlite3.so.0; do
-  if [ ! -e "$S/bin/py3/lib/$lib" ] && [ -f "$S/rt/atl/sys/lib/$lib" ]; then
-    ln -s "../../../rt/atl/sys/lib/$lib" "$S/bin/py3/lib/$lib"
-  fi
-done
+if [ ! -e "$S/bin/py3/lib/libffi.so.8" ]; then
+  ln -s ../../../rt/atl/sys/lib/libffi.so.8 "$S/bin/py3/lib/libffi.so.8"
+fi
+M=$(python3 "$Z/needed.py" "$S/bin/py3")
+[ -z "$M" ] || { echo "bin/py3 misses libraries:"; echo "$M"; exit 1; }
+# Last, when every library is in place. Python's files stay as they are: the companion for USB drives checks them.
+find "$S/bin/py3" \( -type f -o -type l \) -exec readlink -f {} + | sort -u > "$W/keep"
+python3 "$Z/slim.py" gaps "$W/keep" "$S/rt" "$S/bin/py3"
 # licence notices, generated from the runtime build's pins, packages.lock and Debian copyright files
 python3 "$Z/mklicenses.py" --root "$TOP" --stage "$S/licenses" --variant nonroot --py3 "$S/bin/py3" --runtime-sqfs "$IMG" --container "$C"
 # uninstall cleanup (nrmgr.py): the manager's marker service in this package, the helper as bin/clean.ipk

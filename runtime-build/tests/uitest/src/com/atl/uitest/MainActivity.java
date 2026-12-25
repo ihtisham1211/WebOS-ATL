@@ -132,6 +132,15 @@ public class MainActivity extends Activity {
 			return;
 		}
 
+		if ("hiddenviews".equals(System.getenv("UITEST_CASE"))) {
+			new HiddenViews(this).start();
+			return;
+		}
+		if ("reusedbitmap".equals(System.getenv("UITEST_CASE"))) {
+			new ReusedBitmap(this).start();
+			h.postDelayed(new Step(this, 99), 1500);
+			return;
+		}
 		if ("recordedsurface".equals(System.getenv("UITEST_CASE"))) {
 			new RecordedSurface(this).start(h);
 			return;

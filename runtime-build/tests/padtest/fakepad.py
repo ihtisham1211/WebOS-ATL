@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fakepad.py DIR add NODE xbox|generic|keyboard | DIR send NODE type:code:value ... | DIR unplug NODE
+"""fakepad.py DIR add NODE xbox|generic|keyboard|lgrcu | DIR send NODE type:code:value ... | DIR unplug NODE
 A controller made of files: DIR/sys as /sys/class/input, DIR/dev as /dev/input (FIFOs with 32 bit input_events)."""
 import os, struct, sys, time
 d, cmd, node = sys.argv[1:4]
@@ -11,6 +11,7 @@ def words(codes):
 KINDS = {  # name, vendor, product, keys, axes, force feedback
     "xbox": ("Fake X-Box 360 pad", "045e", "028e", [0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e], [0, 1, 2, 3, 4, 5, 16, 17], [0x50]),
     "generic": ("Fake BT pad", "2dc8", "3106", range(0x130, 0x13f), [0, 1, 2, 5, 9, 10, 16, 17], []),
+    "lgrcu": ("LGE RCU", "0001", "0001", range(1, 0x500), [], []),  # as on an OLED83C6: it claims every key
     "keyboard": ("Fake keyboard", "0001", "0001", range(1, 120), [], []),
 }
 if cmd == "add":
