@@ -77,6 +77,8 @@ How the parts work together: [HOW-IT-WORKS.md](HOW-IT-WORKS.md).
 - The LG on-screen keyboard opens in text fields.
 - Game controllers (USB or Bluetooth) reach apps as on Android, where the TV lets apps read its input devices or is
   rooted (not tried with a real controller yet).
+
+**Storage and upkeep**
 - Experimental: an app's files can move to a USB stick (FAT32, exFAT or NTFS) to save the TV's internal space.
 - [Per-app settings](#per-app-settings) for the remote, video, drawing, startup and storage.
 - "Get report" packs an app's logs into one file (with a QR code) for bug reports.
