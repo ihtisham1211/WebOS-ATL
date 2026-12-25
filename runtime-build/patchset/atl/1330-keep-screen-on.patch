@@ -1,0 +1,282 @@
+From 3ef8d2652fc7efc0f1a8aeef957e7a0f88d26b81 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:27:17 -0600
+Subject: [PATCH] Apps can keep the screen on
+
+FLAG_KEEP_SCREEN_ON was 0 and Window's flags did nothing; views, players and wake locks asked GTK, which webOS does not
+listen to. LG's screen saver came 2-3 minutes after the last key over games, slide shows and video decoded in software.
+ATL now writes to the file ATL_AWAKE names whether anything of the app wants the screen on; the launcher's helper
+(native/atlvdec/ssguard.c), which already did this for hardware video, answers the TV's screen saver requests.
+---
+ src/api-impl/android/app/Activity.java       |  1 +
+ src/api-impl/android/atl/ATLTv.java          | 21 ++++++++++++++++++++
+ src/api-impl/android/media/MediaPlayer.java  | 14 ++++++++++++-
+ src/api-impl/android/os/PowerManager.java    | 14 ++++++++++++-
+ src/api-impl/android/view/SurfaceView.java   |  9 ++++++---
+ src/api-impl/android/view/View.java          | 10 +++++++---
+ src/api-impl/android/view/Window.java        | 10 +++++++---
+ src/api-impl/android/view/WindowManager.java |  2 +-
+ 8 files changed, 69 insertions(+), 12 deletions(-)
+
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index b8d0d4f..0ff8252 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -609,6 +609,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 
+ 	protected void onDestroy() {
+ 		Slog.i(TAG, "- onDestroy - yay!");
++		android.atl.ATLTv.keepScreenOn(getWindow(), false);
+ 		// never pending once destroyed
+ 		unregisterPending();
+ 
+diff --git a/src/api-impl/android/atl/ATLTv.java b/src/api-impl/android/atl/ATLTv.java
+index 438c0f0..dec9efb 100644
+--- a/src/api-impl/android/atl/ATLTv.java
++++ b/src/api-impl/android/atl/ATLTv.java
+@@ -8,6 +8,27 @@ public final class ATLTv {
+ 
+ 	private ATLTv() {}
+ 
++	/* who wants the screen on (windows, views, players, wake locks). webOS starts its screen saver 2-3 minutes after the
++	 * last key; the launcher's helper keeps it off while this file says 1 (native/atlvdec/ssguard.c) */
++	private static final java.util.Map<Object, Boolean> awake = new java.util.WeakHashMap<>();
++	private static boolean awakeWritten;
++
++	public static synchronized void keepScreenOn(Object owner, boolean on) {
++		if (on)
++			awake.put(owner, true);
++		else
++			awake.remove(owner);
++		String path = System.getenv("ATL_AWAKE");
++		if (path == null || awakeWritten == !awake.isEmpty())
++			return;
++		awakeWritten = !awakeWritten;
++		try (java.io.FileOutputStream f = new java.io.FileOutputStream(path)) {
++			f.write(awakeWritten ? '1' : '0');
++		} catch (java.io.IOException e) {
++			android.util.Slog.w("ATLTv", "keepScreenOn: " + e);
++		}
++	}
++
+ 	public static void applyConfig(Configuration c) {
+ 		if (c == null)
+ 			return;
+diff --git a/src/api-impl/android/media/MediaPlayer.java b/src/api-impl/android/media/MediaPlayer.java
+index 975b4e6..6eebae3 100644
+--- a/src/api-impl/android/media/MediaPlayer.java
++++ b/src/api-impl/android/media/MediaPlayer.java
+@@ -190,7 +190,12 @@ public class MediaPlayer {
+ 		surface = s;
+ 	}
+ 
+-	public void setScreenOnWhilePlaying(boolean screenOn) {}
++	private boolean screenOn;
++	public void setScreenOnWhilePlaying(boolean screenOn) {
++		this.screenOn = screenOn;
++		keepScreen();
++	}
++	private void keepScreen() { android.atl.ATLTv.keepScreenOn(this, screenOn && state == STARTED); }
+ 	public void setVideoScalingMode(int mode) {}
+ 	public void setWakeMode(Context context, int mode) {}
+ 	public void setAudioAttributes(AudioAttributes attributes) {}
+@@ -229,6 +234,7 @@ public class MediaPlayer {
+ 		} catch (IOException x) {
+ 			e.close();
+ 			state = ERROR;
++			keepScreen();
+ 			throw x;
+ 		}
+ 		engine = e;
+@@ -294,12 +300,14 @@ public class MediaPlayer {
+ 		if (state == COMPLETED)
+ 			engine.seek(0);
+ 		state = STARTED;
++		keepScreen();
+ 		engine.play(true);
+ 	}
+ 
+ 	public void pause() {
+ 		if (state == STARTED) {
+ 			state = PAUSED;
++			keepScreen();
+ 			engine.play(false);
+ 		}
+ 	}
+@@ -311,6 +319,7 @@ public class MediaPlayer {
+ 		}
+ 		if (state != IDLE && state != ERROR && state != END)
+ 			state = STOPPED;
++		keepScreen();
+ 	}
+ 
+ 	private void closeFd() {
+@@ -329,6 +338,7 @@ public class MediaPlayer {
+ 		closeFd();
+ 		engine = null;
+ 		state = IDLE;
++		keepScreen();
+ 		path = null;
+ 		headers = null;
+ 		ctx = null;
+@@ -393,6 +403,7 @@ public class MediaPlayer {
+ 			engine.close();
+ 		engine = null;
+ 		state = ERROR;
++		keepScreen();
+ 		boolean handled = onError != null && onError.onError(this, what, extra);
+ 		if (!handled && onCompletion != null)
+ 			onCompletion.onCompletion(this);
+@@ -947,6 +958,7 @@ public class MediaPlayer {
+ 					if (engine != Engine.this)
+ 						return;
+ 					state = COMPLETED;
++					keepScreen();
+ 					if (onCompletion != null)
+ 						onCompletion.onCompletion(MediaPlayer.this);
+ 				}
+diff --git a/src/api-impl/android/os/PowerManager.java b/src/api-impl/android/os/PowerManager.java
+index 949cba5..9d475ae 100644
+--- a/src/api-impl/android/os/PowerManager.java
++++ b/src/api-impl/android/os/PowerManager.java
+@@ -2,7 +2,15 @@ package android.os;
+ 
+ public final class PowerManager {
+ 	public final class WakeLock {
++		private final boolean screen; /* a level that keeps the screen on: SCREEN_DIM, SCREEN_BRIGHT, FULL */
+ 		private boolean held;
++
++		WakeLock(int level) {
++			level &= 0xffff;
++			screen = level == 6 || level == 10 || level == FULL_WAKE_LOCK;
++		}
++
++		WakeLock() { this(0); }
+ 		private boolean refCounted = true;
+ 		private int count;
+ 
+@@ -15,6 +23,8 @@ public final class PowerManager {
+ 				count++;
+ 			}
+ 			held = true;
++			if (screen)
++				android.atl.ATLTv.keepScreenOn(this, true);
+ 		}
+ 
+ 		public void release() {
+@@ -24,6 +34,8 @@ public final class PowerManager {
+ 					return;
+ 			}
+ 			held = false;
++			if (screen)
++				android.atl.ATLTv.keepScreenOn(this, false);
+ 		}
+ 
+ 		public boolean isHeld() {
+@@ -45,7 +57,7 @@ public final class PowerManager {
+ 	}
+ 
+ 	public WakeLock newWakeLock(int levelAndFlags, String tag) {
+-		return new WakeLock();
++		return new WakeLock(levelAndFlags);
+ 	}
+ 
+ 	public void goToSleep(long time) {
+diff --git a/src/api-impl/android/view/SurfaceView.java b/src/api-impl/android/view/SurfaceView.java
+index a834a35..2913fb5 100644
+--- a/src/api-impl/android/view/SurfaceView.java
++++ b/src/api-impl/android/view/SurfaceView.java
+@@ -181,9 +181,12 @@ public class SurfaceView extends View {
+ 
+ 		@Override
+ 		public void setKeepScreenOn(boolean screenOn) {
+-			//		Message msg = mHandler.obtainMessage(KEEP_SCREEN_ON_MSG);
+-			//		msg.arg1 = screenOn ? 1 : 0;
+-			//		mHandler.sendMessage(msg);
++			post(new Runnable() {
++				@Override
++				public void run() {
++					SurfaceView.this.setKeepScreenOn(screenOn);
++				}
++			});
+ 		}
+ 
+ 		/**
+diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
+index a0d99a9..458ed5d 100644
+--- a/src/api-impl/android/view/View.java
++++ b/src/api-impl/android/view/View.java
+@@ -2788,9 +2788,13 @@ public class View implements Drawable.Callback {
+ 
+ 	private boolean keepScreenOn = false;
+ 	private static native void native_keep_screen_on(long widget, boolean keepScreenOn);
++	private void keepScreen(boolean on) {
++		native_keep_screen_on(widget, on);
++		android.atl.ATLTv.keepScreenOn(this, on);
++	}
+ 	public void setKeepScreenOn(boolean screenOn) {
+ 		if (isAttachedToWindow() && keepScreenOn != screenOn)
+-			native_keep_screen_on(widget, screenOn);
++			keepScreen(screenOn);
+ 		keepScreenOn = screenOn;
+ 	}
+ 
+@@ -2828,7 +2832,7 @@ public class View implements Drawable.Callback {
+ 			onAttachStateChangeListener.onViewAttachedToWindow(this);
+ 		}
+ 		if (keepScreenOn)
+-			native_keep_screen_on(widget, true);
++			keepScreen(true);
+ 		if (floating_observer != null) {
+ 			getViewTreeObserver().merge(floating_observer);
+ 			floating_observer = null;
+@@ -2839,7 +2843,7 @@ public class View implements Drawable.Callback {
+ 			onAttachStateChangeListener.onViewDetachedFromWindow(this);
+ 		}
+ 		if (keepScreenOn)
+-			native_keep_screen_on(widget, false);
++			keepScreen(false);
+ 		mAttachInfo = null;
+ 	}
+ 
+diff --git a/src/api-impl/android/view/Window.java b/src/api-impl/android/view/Window.java
+index 9989bac..3abffe4 100644
+--- a/src/api-impl/android/view/Window.java
++++ b/src/api-impl/android/view/Window.java
+@@ -107,9 +107,12 @@ public class Window {
+ 		set_jobject(native_window, this);
+ 	}
+ 
+-	public void addFlags(int flags) {}
+-	public void setFlags(int flags, int mask) {}
+-	public void clearFlags(int flags) {}
++	public void addFlags(int flags) { setFlags(flags, flags); }
++	public void clearFlags(int flags) { setFlags(0, flags); }
++	public void setFlags(int flags, int mask) {
++		params.flags = params.flags & ~mask | flags & mask;
++		android.atl.ATLTv.keepScreenOn(this, (params.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
++	}
+ 
+ 	public final Callback getCallback() {
+ 		return this.callback;
+@@ -208,6 +211,7 @@ public class Window {
+ 		if (params.screenBrightness != -1)
+ 			set_screen_brightness(params.screenBrightness);
+ 		this.params = params;
++		setFlags(0, 0);
+ 		setLayout(params.width, params.height);
+ 	}
+ 
+diff --git a/src/api-impl/android/view/WindowManager.java b/src/api-impl/android/view/WindowManager.java
+index aa2980b..0bf88cb 100644
+--- a/src/api-impl/android/view/WindowManager.java
++++ b/src/api-impl/android/view/WindowManager.java
+@@ -17,7 +17,7 @@ public interface WindowManager {
+ 	// Samsung One UI (sem*) API: present on Samsung firmware, called unguarded by Samsung apps (e.g. TV Plus)
+ 		public void semSetNavigationBarIconColor(int color) {}
+ 
+-		public static final int FLAG_KEEP_SCREEN_ON = 0;
++		public static final int FLAG_KEEP_SCREEN_ON = 128;
+ 		public static final int FLAG_DIM_BEHIND = 2;
+ 		public static final int FLAG_NOT_FOCUSABLE = 8;
+ 
