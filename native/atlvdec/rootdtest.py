@@ -95,6 +95,8 @@ with tempfile.TemporaryDirectory() as d:
         except subprocess.TimeoutExpired:
             p.kill()
         check("ends with the app", p.returncode == 0)
+        time.sleep(1.5)
+        check("the CPU still runs fast for the second app", open(gov).read().startswith("performance"), open(gov).read())
         check("the next start's helper still answers", ask(sock, bus + "/001") == "0 fd 1201", ask(sock, bus + "/001"))
         app2.kill(), app2.wait(), p2.wait(4)
         check("nothing stays", not os.path.exists(sock))

@@ -130,25 +130,31 @@ static int rw(const char *path, char *buf, size_t n, const char *val)
 	return k > 0 ? 0 : -1;
 }
 
-/* ponytail: a second app (or the same one opened again) meanwhile finds "performance" and leaves it, and loses it when
- * the first one ends; a count of users in /tmp if that is ever felt */
-static struct { char path[96], was[32]; } gov[16];
+/* Called every second: when an app opens before the last one has closed, that one's helper puts the governor back while
+ * this app runs (TV 2026-12-24). It is then seen here for the first time as the TV's own, kept, and raised again. */
+static struct { char path[96], was[32]; int no; } gov[16];
 static int gov_n;
-static void cpu_fast(void)
+static void cpu_find(void)
 {
 	glob_t g;
 	if (glob(ROOTD_CPU, GLOB_BRACE, NULL, &g))
 		return;
-	for (size_t i = 0; i < g.gl_pathc && gov_n < 16; i++) {
-		char was[32];
-		if (strlen(g.gl_pathv[i]) >= sizeof(gov[0].path) || rw(g.gl_pathv[i], was, sizeof(was), NULL) || !strcmp(was, "performance"))
-			continue;
-		strcpy(gov[gov_n].path, g.gl_pathv[i]);
-		strcpy(gov[gov_n].was, was);
-		if (!rw(g.gl_pathv[i], NULL, 0, "performance"))
-			gov_n++;
-	}
+	for (size_t i = 0; i < g.gl_pathc && gov_n < 16; i++)
+		if (strlen(g.gl_pathv[i]) < sizeof(gov[0].path))
+			strcpy(gov[gov_n++].path, g.gl_pathv[i]);
 	globfree(&g);
+}
+static void cpu_fast(void)
+{
+	char was[32];
+	for (int i = 0; i < gov_n; i++) {
+		if (gov[i].no || rw(gov[i].path, was, sizeof(was), NULL) || !strcmp(was, "performance"))
+			continue;
+		if (rw(gov[i].path, NULL, 0, "performance"))
+			gov[i].no = 1; /* it has no such governor (GPU of an OLED83C6: only simple_ondemand) */
+		else
+			strcpy(gov[i].was, was);
+	}
 }
 
 int rootd_main(int argc, char **argv)
@@ -165,13 +171,15 @@ int rootd_main(int argc, char **argv)
 	if (pid <= 1 || stat(proc, &st) || st.st_uid != uid)
 		return 2;
 	strcpy(a.sun_path, argv[2]);
+	for (int i = 3; i < 1024; i++)
+		close(i); /* Homebrew Channel's own sockets and files, inherited */
 	struct sigaction sa = {.sa_handler = on_stop};
 	sigaction(SIGTERM, &sa, NULL), sigaction(SIGINT, &sa, NULL), sigaction(SIGHUP, &sa, NULL);
 	int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
 	if (s < 0)
 		return 1;
 	setpriority(PRIO_PROCESS, (id_t)pid, -5); /* before the socket is there: the launcher waits for it, its children inherit */
-	cpu_fast();
+	cpu_find(), cpu_fast();
 	unlink(a.sun_path);
 	umask(0); /* who asks is checked in serve() */
 	setsid(); /* not stopped with Homebrew Channel's service */
@@ -183,9 +191,11 @@ int rootd_main(int argc, char **argv)
 		int c = poll(&p, 1, 1000) > 0 ? accept4(s, NULL, NULL, SOCK_CLOEXEC) : -1;
 		if (c >= 0)
 			serve(c, uid), close(c);
+		cpu_fast();
 	}
 	for (int i = 0; i < gov_n; i++)
-		rw(gov[i].path, NULL, 0, gov[i].was);
+		if (gov[i].was[0])
+			rw(gov[i].path, NULL, 0, gov[i].was);
 	if (!lstat(a.sun_path, &st) && st.st_ino == mine.st_ino) /* or the app was opened again and this is the new helper's */
 		unlink(a.sun_path);
 	return rc;
