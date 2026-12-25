@@ -18,10 +18,10 @@ no track larger than that, so the setting had no effect in them.
  6 files changed, 20 insertions(+), 8 deletions(-)
 
 diff --git a/src/api-impl/android/atl/ATLTv.java b/src/api-impl/android/atl/ATLTv.java
-index dec9efb..bfb96b3 100644
+index 1bb336a..a56ab0a 100644
 --- a/src/api-impl/android/atl/ATLTv.java
 +++ b/src/api-impl/android/atl/ATLTv.java
-@@ -57,14 +57,12 @@ public final class ATLTv {
+@@ -36,14 +36,12 @@ public final class ATLTv {
  		switch (name) {
  			case "android.software.leanback":
  			case "android.hardware.type.television":
@@ -34,9 +34,9 @@ index dec9efb..bfb96b3 100644
  			case "android.software.app_widgets":
 -			case "android.hardware.hdmi.cec":
  				return Boolean.TRUE;
- 			case "android.hardware.gamepad": /* a controller is connected and can be read */
- 				return !AtlGamepads.devices().isEmpty();
-@@ -82,6 +80,8 @@ public final class ATLTv {
+ 			case "android.hardware.microphone": /* off unless the app's settings turn it on */
+ 				return System.getenv("ATL_UGLY_ENABLE_MICROPHONE") != null;
+@@ -59,6 +57,8 @@ public final class ATLTv {
  			case "android.hardware.location.gps":
  			case "android.hardware.sensor.accelerometer":
  			case "android.software.leanback_only":

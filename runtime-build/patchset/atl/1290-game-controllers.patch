@@ -14,6 +14,7 @@ as before, with one line in the log. ATL_GAMEPAD=0 turns it off.
  src/api-impl-jni/android_atl_AtlGamepads.c    |  78 +++
  src/api-impl-jni/app/android_app_Activity.c   | 118 +++++
  src/api-impl/android/app/Activity.java        |  10 +-
+ src/api-impl/android/atl/ATLTv.java           |   2 +
  src/api-impl/android/atl/AtlGamepads.java     | 500 ++++++++++++++++++
  src/api-impl/android/atl/DpadFocus.java       |  20 +-
  .../android/hardware/input/InputManager.java  |   5 +
@@ -23,7 +24,7 @@ as before, with one line in the log. ATL_GAMEPAD=0 turns it off.
  src/api-impl/android/view/MotionEvent.java    |  25 +-
  src/api-impl/meson.build                      |   1 +
  src/libandroid/input.c                        |  55 +-
- 13 files changed, 833 insertions(+), 12 deletions(-)
+ 14 files changed, 835 insertions(+), 12 deletions(-)
  create mode 100644 src/api-impl-jni/android_atl_AtlGamepads.c
  create mode 100644 src/api-impl/android/atl/AtlGamepads.java
 
@@ -287,6 +288,19 @@ index be9a693..b8d0d4f 100644
  	public boolean onGenericMotionEvent(MotionEvent event) { return false; }
  
  	private BackCallbacks atlBack;
+diff --git a/src/api-impl/android/atl/ATLTv.java b/src/api-impl/android/atl/ATLTv.java
+index d7b8634..3195f82 100644
+--- a/src/api-impl/android/atl/ATLTv.java
++++ b/src/api-impl/android/atl/ATLTv.java
+@@ -33,6 +33,8 @@ public final class ATLTv {
+ 	public static Boolean hasFeature(String name) {
+ 		if (!TV)
+ 			return null;
++		if (name.equals("android.hardware.gamepad")) /* a controller is connected and can be read */
++			return !AtlGamepads.devices().isEmpty();
+ 		switch (name) {
+ 			case "android.software.leanback":
+ 			case "android.hardware.type.television":
 diff --git a/src/api-impl/android/atl/AtlGamepads.java b/src/api-impl/android/atl/AtlGamepads.java
 new file mode 100644
 index 0000000..f01b264

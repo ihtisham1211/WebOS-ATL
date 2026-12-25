@@ -10,7 +10,7 @@ getSystemAvailableFeatures() lists what hasSystemFeature() answers. AudioRecord 
 divided by zero, and a real microphone (ATL_UGLY_ENABLE_MICROPHONE) can be read into bytes too.
 ---
  .../audio/android_media_AudioManager.c        |  2 +
- src/api-impl/android/atl/ATLTv.java           |  5 +-
+ src/api-impl/android/atl/ATLTv.java           |  3 +-
  .../android/content/pm/PackageManager.java    | 19 ++++-
  .../android/hardware/SensorManager.java       |  9 ++-
  .../android/hardware/usb/UsbAccessory.java    |  5 ++
@@ -22,7 +22,7 @@ divided by zero, and a real microphone (ATL_UGLY_ENABLE_MICROPHONE) can be read 
  src/api-impl/android/media/AudioManager.java  | 26 +++++--
  src/api-impl/android/media/AudioRecord.java   | 24 ++++++-
  src/api-impl/meson.build                      |  4 ++
- 13 files changed, 311 insertions(+), 14 deletions(-)
+ 13 files changed, 309 insertions(+), 14 deletions(-)
  create mode 100644 src/api-impl/android/hardware/usb/UsbAccessory.java
  create mode 100644 src/api-impl/android/hardware/usb/UsbDevice.java
  create mode 100644 src/api-impl/android/hardware/usb/UsbDeviceConnection.java
@@ -45,18 +45,16 @@ diff --git a/src/api-impl/android/atl/ATLTv.java b/src/api-impl/android/atl/ATLT
 index d7b8634..438c0f0 100644
 --- a/src/api-impl/android/atl/ATLTv.java
 +++ b/src/api-impl/android/atl/ATLTv.java
-@@ -45,6 +45,10 @@ public final class ATLTv {
+@@ -45,6 +45,8 @@ public final class ATLTv {
  			case "android.software.app_widgets":
  			case "android.hardware.hdmi.cec":
  				return Boolean.TRUE;
-+			case "android.hardware.gamepad": /* a controller is connected and can be read */
-+				return !AtlGamepads.devices().isEmpty();
 +			case "android.hardware.microphone": /* off unless the app's settings turn it on */
 +				return System.getenv("ATL_UGLY_ENABLE_MICROPHONE") != null;
  			case "android.hardware.touchscreen":
  			case "android.hardware.touchscreen.multitouch":
  			case "android.hardware.touchscreen.multitouch.distinct":
-@@ -56,7 +60,6 @@ public final class ATLTv {
+@@ -56,7 +58,6 @@ public final class ATLTv {
  			case "android.hardware.camera.any":
  			case "android.hardware.location.gps":
  			case "android.hardware.sensor.accelerometer":
