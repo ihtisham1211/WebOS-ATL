@@ -51,7 +51,7 @@ static SSHCtx *ss_sub_ctx;
 static unsigned long ss_sub_tok;
 static int ss_registered, ss_via_helper, ss_logged;
 static LSHandle *ss_bus;
-static char ss_state[600], ss_client[200];
+static char ss_state[600], ss_awake[600], ss_client[200];
 
 #define SSL(...)                                                         \
 	do {                                                             \
@@ -112,16 +112,22 @@ static int ss_send(const char *uri, const char *payload, SSFilter cb, int multip
 	return ok;
 }
 
-static int ss_playing(void)
+static int ss_flag(const char *path)
 {
-	int playing = 0;
-	FILE *f = fopen(ss_state, "r");
+	int on = 0;
+	FILE *f = fopen(path, "r");
 	if (f) {
-		if (fscanf(f, "%d", &playing) != 1)
-			playing = 0;
+		if (fscanf(f, "%d", &on) != 1)
+			on = 0;
 		fclose(f);
 	}
-	return playing;
+	return on;
+}
+
+/* a hardware video plays, or the app keeps the screen on (ATL writes <socket>.awake: FLAG_KEEP_SCREEN_ON, wake locks) */
+static int ss_playing(void)
+{
+	return ss_flag(ss_state) || ss_flag(ss_awake);
 }
 
 static void ss_unregister(void)
@@ -275,7 +281,7 @@ static void ss_child(pid_t parent)
 				    ss_send("luna://com.webos.service.tvpower/power/registerScreenSaverRequest", reg,
 				            ss_on_register, 1)) {
 					ss_registered = 1;
-					SSL("registered (video playing)");
+					SSL("registered (video playing, or the app keeps the screen on)");
 				}
 			} else if (ss_registered && ++idle_ticks >= 3) {
 				ss_unregister();
@@ -285,6 +291,7 @@ static void ss_child(pid_t parent)
 	}
 	ss_unregister();
 	unlink(ss_state);
+	unlink(ss_awake);
 	_exit(0);
 }
 
@@ -301,6 +308,8 @@ void ssguard_start(const char *socket_path, const char *appid)
 	if (getenv("ATLVDEC_SSG_PID")) /* re-exec'd (fresh process): the guard of the first exec still runs */
 		return;
 	snprintf(ss_state, sizeof ss_state, "%s", state_path);
+	snprintf(ss_awake, sizeof ss_awake, "%s.awake", socket_path);
+	unlink(ss_awake); /* the last run's */
 	snprintf(ss_client, sizeof ss_client, "%s", appid);
 	ssguard_state(0);
 	pid_t parent = getpid();
