@@ -2,6 +2,26 @@
 
 Release notes: the section of a version is the text of its GitHub release.
 
+## Unreleased
+
+- **Game controllers work in apps.** Controllers connected to the TV by USB or Bluetooth reach apps as on Android, several at once, with sticks, triggers and rumble, and can be plugged in while an app runs. In apps that do not know controllers, the stick and D-pad move the focus, A is OK and B is back. The TV must let apps read its input devices: this could not be checked on a TV yet.
+- **The remote reaches more of the screen.** Text fields, check boxes, switches, sliders and drop-down lists take the focus, sliders move with LEFT and RIGHT, and a drop-down list opens with OK. When the focused item disappears, the focus stays at its place instead of going back to the start. Lists are entered at the top, not some rows down.
+- **The focused card stands out in Android TV apps.** The zoom of the focused card, which most of them use, was never drawn.
+- **The next video no longer stays black.** A video opened within seconds of another one, with a different kind of sound (44.1 kHz, mono) or none, had sound but no picture. HDR video after SDR video of the same size was shown without its HDR data, and a TV that refused the player's sound setup late showed nothing: it now uses the TV's other decoder. After a gap in the sound, the next video could also start up to a second out of step.
+- **Apps learn what the TV has.** The volume was always reported as 0, which some players take for muted. USB devices, the sound output and the system's features are listed, and sensors a TV does not have are reported as missing. An app's page has a switch for a microphone (off by default).
+- **No screen saver over games and slide shows.** Apps that ask for the screen to stay on now get it, also with hardware video turned off.
+- **Apps notice the network.** Android TV apps learn that a TV is on its cable, and all apps are told when the network goes away and comes back. Before, an app that started offline stayed offline.
+- **4K video as a setting.** An app's page has a switch for video above 1080p (off by default, it needs more memory). The setting existed only as a file entry, and the display still reported 1080p to players.
+- **Missing hardware says so.** Recording to a file, cameras, the tuner and HDMI-CEC pretended to work and did nothing.
+- **Rooted TVs: more hardware and speed.** When Homebrew Channel runs as root, each app gets a small root helper while it is open. It opens game controllers the TV keeps from apps, gives the app a higher priority, and asks the TV to keep its processor and graphics chip at full speed. Not tried on a rooted TV yet. With **USB devices** turned on for an app (off by default), the app can also talk to USB devices such as serial adapters. USB drives stay out of reach. TVs without root work as before.
+- **Messages an app asks to get back arrive.** `PendingIntent.send` with a result did nothing; it now sends.
+- **Apps that check the system's certificates start.** Android's certificate store was empty, so apps that build their secure connections from it closed or could not connect.
+- **A video the TV refuses no longer ends hardware video.** When the TV refused a video's sound or its Dolby Vision, the second try closed the video helper. The video now plays without them.
+- **Fewer apps close by themselves.** Some calls in menus, dialogs, scrolling screens and password fields closed the app.
+- **USB drives.** Moving an app to a FAT or exFAT stick no longer fails, the originals are deleted only once the copy is on the stick, an app is found again when the stick gets another device name, and an update of an app on USB no longer keeps its old compiled code.
+- **The manager is more exact.** Reinstall and Uninstall work for apps with an apostrophe in the title, an install is reported only when it is complete, an app that could not start no longer counts as running, plain APKs with other files inside are no longer taken for bundles, and `universal.apk` bundles install.
+- **Going Home no longer drops an app at once** after it had been away longer than the limit before, and video no longer keeps 64 picture buffers open.
+
 ## 0.2.252
 
 - **Video fills the screen when a player grows.** A player that draws the video itself and goes from a small view to full screen kept the small size inside. The picture was zoomed into a corner or, with the TV's decoder, black. Other apps that draw with OpenGL and change the size of their view are fixed too.
