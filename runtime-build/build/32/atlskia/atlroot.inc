@@ -140,7 +140,7 @@ struct Gsk {
 	void (*node_unref)(P);
 	P (*node_ref)(P);
 	int (*opaque_rect)(P, GRect *);
-	unsigned q_pic = 0, q_font = 0, q_live = 0;
+	unsigned q_pic = 0, q_font = 0, q_live = 0, q_layer = 0;
 };
 Gsk gsk;
 void *g_color_states[4]; /* GDK's color states, see col() */
@@ -289,6 +289,7 @@ bool gsk_ready()
 	}
 	gsk.q_pic = gsk.quark("atlskia-picture");
 	gsk.q_live = gsk.quark("atl-skia-live");
+	gsk.q_layer = gsk.quark("atl-skia-layer");
 	gsk.q_font = gsk.quark("atlskia-font");
 	gsk.state = 1;
 	return true;
@@ -348,6 +349,34 @@ void append_picture(Ctx *c, void *snapshot, sk_sp<SkPicture> pic, SkIRect at)
 	if (c->live)
 		gsk.set_qdata_full(tex, gsk.q_live, (P)1, nullptr);
 	GRect r = {(float)at.fLeft, (float)at.fTop, (float)at.width(), (float)at.height()};
+	gtk.snapshot_append_texture(snapshot, tex, &r);
+	gtk.object_unref(tex);
+}
+
+/* ---- a view with a layer (View.setLayerType): the same kind of texture, carrying the view's render node and the
+ * layer's paint (WrapperWidget.c wrapper_widget_snapshot_layer) ---- */
+
+struct ViewLayer { P node; SkPaint paint; };
+
+EXPORT unsigned atlskia_blends(void) { return g_blends; }
+
+EXPORT void atlskia_append_layer(void *snapshot, void *node, int w, int h, const float *fp, const int *ip)
+{
+	static const uint32_t clear = 0;
+	P bytes = gsk.bytes_new_static(&clear, 4);
+	P tex = gtk.memory_texture_new(1, 1, G_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, 4);
+	gtk.bytes_unref(bytes);
+	if (!tex)
+		return;
+	ViewLayer *l = new ViewLayer{gsk.node_ref(node), SkPaint()};
+	if (fp && ip)
+		layer_paint(&l->paint, fp, ip);
+	gsk.set_qdata_full(tex, gsk.q_layer, l, [](P p) {
+		gsk.node_unref(((ViewLayer *)p)->node);
+		delete (ViewLayer *)p;
+	});
+	gsk.set_qdata_full(tex, gsk.q_live, (P)1, nullptr); /* what is live in it is not looked for */
+	GRect r = {0, 0, (float)w, (float)h};
 	gtk.snapshot_append_texture(snapshot, tex, &r);
 	gtk.object_unref(tex);
 }
@@ -449,6 +478,7 @@ struct Frame {
 	int scale;
 	unsigned nodes = 0, pictures = 0, unknown = 0;
 	bool partial = false; /* only the changed area is drawn (the canvas is clipped to it) */
+	bool record = false;  /* into a recording: nothing is left out, its clip is not the screen's */
 };
 
 /* GTK 4.16+ keeps node colors as GdkColor (a GdkColorState pointer, then the four floats), and some getters (text
@@ -527,6 +557,15 @@ void draw_texture(Frame &f, P texture, const SkRect &dst, const SkSamplingOption
 		f.k->save();
 		f.k->clipRect(dst);
 		f.k->drawPicture(pic);
+		f.k->restore();
+		return;
+	}
+	if (ViewLayer *l = (ViewLayer *)gsk.get_qdata(texture, gsk.q_layer)) {
+		f.k->save();
+		f.k->clipRect(dst);
+		f.k->saveLayer(&dst, &l->paint);
+		draw_node(f, l->node);
+		f.k->restore();
 		f.k->restore();
 		return;
 	}
@@ -639,33 +678,28 @@ void draw_inset_shadow(Frame &f, P node)
 	f.k->restore();
 }
 
-void draw_text(Frame &f, P node)
+/* glyphs of a Pango font, placed as Pango placed them from (0, 0) on */
+sk_sp<SkTextBlob> glyph_blob(P pfont, const PGlyph *g, unsigned n)
 {
-	unsigned n = 0;
-	const PGlyph *g = gsk.text_glyphs(node, &n);
-	P pfont = gsk.text_font(node);
-	if (!g || !n || !pfont)
-		return;
 	FontInfo *fi = font_info(pfont);
 	if (!fi->tf || fi->size <= 0)
-		return;
-	const GPoint *off = gsk.text_offset(node);
+		return nullptr;
 	static thread_local std::vector<SkGlyphID> ids;
 	static thread_local std::vector<SkPoint> pos;
 	ids.clear();
 	pos.clear();
-	float x = off->x;
+	float x = 0;
 	for (unsigned i = 0; i < n; i++) {
 		uint32_t id = g[i].glyph;
 		/* PANGO_GLYPH_EMPTY and PANGO_GLYPH_UNKNOWN_FLAG glyphs (hex boxes) draw nothing here */
 		if (id != 0x0FFFFFFF && !(id & 0x10000000) && id <= 0xFFFF) {
 			ids.push_back((SkGlyphID)id);
-			pos.push_back({x + g[i].x_offset / 1024.0f, off->y + g[i].y_offset / 1024.0f});
+			pos.push_back({x + g[i].x_offset / 1024.0f, g[i].y_offset / 1024.0f});
 		}
 		x += g[i].width / 1024.0f;
 	}
 	if (ids.empty())
-		return;
+		return nullptr;
 	SkFont font(fi->tf, fi->size);
 	font.setSubpixel(true);
 	font.setEdging(SkFont::Edging::kAntiAlias);
@@ -674,10 +708,24 @@ void draw_text(Frame &f, P node)
 	const auto &run = b.allocRunPos(font, (int)ids.size());
 	memcpy(run.glyphs, ids.data(), ids.size() * sizeof(SkGlyphID));
 	memcpy(run.points(), pos.data(), pos.size() * sizeof(SkPoint));
+	return b.make();
+}
+
+void draw_text(Frame &f, P node)
+{
+	unsigned n = 0;
+	const PGlyph *g = gsk.text_glyphs(node, &n);
+	P pfont = gsk.text_font(node);
+	if (!g || !n || !pfont)
+		return;
+	sk_sp<SkTextBlob> blob = glyph_blob(pfont, g, n);
+	if (!blob)
+		return;
+	const GPoint *off = gsk.text_offset(node);
 	SkPaint p;
 	p.setAntiAlias(true);
 	p.setColor4f(col(gsk.text_color(node)));
-	f.k->drawTextBlob(b.make(), 0, 0, p);
+	f.k->drawTextBlob(blob, off->x, off->y, p);
 }
 
 bool is_color(P node, SkColor4f *c)
@@ -697,7 +745,7 @@ void draw_node(Frame &f, P node)
 	gsk.bounds(node, &gb);
 	SkRect b = rect(&gb);
 	int type = gsk.type(node);
-	if (f.partial ? k->quickReject(b.makeOutset(DAMAGE_EDGE, DAMAGE_EDGE)) : type != N_CONTAINER && k->quickReject(b))
+	if (f.record ? false : f.partial ? k->quickReject(b.makeOutset(DAMAGE_EDGE, DAMAGE_EDGE)) : type != N_CONTAINER && k->quickReject(b))
 		return;
 	f.nodes++;
 	switch (type) {
@@ -1254,6 +1302,7 @@ struct RootBuf {
 	int w, h;
 	int busy; /* textures of it that GTK holds */
 	unsigned long used; /* frame it was last drawn in */
+	const void *owner = nullptr; /* the view it shows (atlskia_root_owner); none once that left the screen */
 	/* what its pixels show: the window's node (a reference) and the state of live content then; no node: all is drawn */
 	P shown = nullptr;
 	unsigned long live = 0;
@@ -1311,6 +1360,9 @@ void root_bufs_back()
 	g_root_back.clear();
 }
 
+/* the view drawn next: an activity and a dialog over it can have the same size, and each needs a buffer of its own */
+const void *g_root_owner = nullptr;
+
 /* One buffer per window, drawn into while GTK still holds its last frame: the default when Skia draws in GTK's GL
  * context, where GL runs Skia's drawing and GTK's in the order they were given, so GTK has finished with a frame
  * before the next is drawn into the same buffer (on the TV's PowerVR a second 1080p buffer cost 17 MB: 8 MB of
@@ -1323,36 +1375,37 @@ bool root_one_buffer()
 	return one;
 }
 
-/* a free buffer of w x h, or a new one. Buffers of another size (a resized window, a closed popup) that went unused for
- * 30 frames are freed; several windows (an activity and its popup) each keep theirs. */
-RootBuf *root_buf(int w, int h)
+/* the owner's buffer of w x h, one of that size that no view needs any more, or a new one. Several windows (an activity and
+ * its popup) each keep theirs. Buffers of a view that left the screen are freed, others of another size or view (a resized
+ * window) once they went unused for 30 frames. */
+RootBuf *root_buf(const void *owner, int w, int h)
 {
+	auto own = [&](RootBuf *b) { return b->owner == owner && b->w == w && b->h == h; };
+	auto gone = [&](RootBuf *b) { return owner && !b->owner; };
+	auto unused = [&](RootBuf *b) { return !own(b) && (gone(b) || g_root_frame - b->used > 30); };
 	for (RootBuf *b : g_rootbufs)
-		if ((b->w != w || b->h != h) && g_root_frame - b->used > 30)
+		if (unused(b))
 			b->handed(nullptr, 0);
 	root_bufs_back();
 	RootBuf *pick = nullptr;
+	for (RootBuf *b : g_rootbufs)
+		if (own(b) && (!b->busy || root_one_buffer()) && (!pick || (pick->busy && !b->busy)))
+			pick = b;
 	size_t busy = 0;
 	for (auto it = g_rootbufs.begin(); it != g_rootbufs.end();) {
 		RootBuf *b = *it;
-		if (b->busy) {
+		if (!pick && b->w == w && b->h == h && (!b->busy || (root_one_buffer() && gone(b)))) {
+			pick = b;
+			b->show(nullptr, 0); /* another view's picture */
+			b->handed(nullptr, 0);
+		} else if (b->busy) {
 			busy++;
-		} else if (b->w == w && b->h == h) {
-			if (!pick)
-				pick = b;
-		} else if (g_root_frame - b->used > 30) {
+		} else if (unused(b)) {
 			delete b;
 			it = g_rootbufs.erase(it);
 			continue;
 		}
 		++it;
-	}
-	if (!pick && root_one_buffer()) {
-		for (RootBuf *b : g_rootbufs)
-			if (b->w == w && b->h == h) {
-				pick = b;
-				break;
-			}
 	}
 	if (!pick) {
 		sk_sp<SkSurface> s = SkSurfaces::RenderTarget(g_gpu.gr.get(), skgpu::Budgeted::kNo,
@@ -1366,6 +1419,7 @@ RootBuf *root_buf(int w, int h)
 			fprintf(stderr, "atlskia: window buffers: %zu, GTK holds %zu\n", g_rootbufs.size(), busy);
 	}
 	pick->used = g_root_frame;
+	pick->owner = owner;
 	return pick;
 }
 
@@ -1533,6 +1587,15 @@ void gpu_dump()
 /* the open holes of video views drawn into recordings under the window being drawn (x, y, w, h in its coordinates),
  * handed over by ATL just before atlskia_root_render (see VideoMark in atlskia.cpp) */
 std::vector<SkIRect> g_root_video_holes;
+std::vector<SkIRect> g_root_hole_areas; /* the same in pixels, while the window is drawn */
+
+bool over_video_hole(const SkIRect &dev)
+{
+	for (const SkIRect &h : g_root_hole_areas)
+		if (SkIRect::Intersects(h, dev))
+			return true;
+	return false;
+}
 
 EXPORT void atlskia_root_video_holes(const int *xywh, int n)
 {
@@ -1609,6 +1672,7 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 			f.holes.push_back(dev);
 	}
 	g_root_video_holes.clear();
+	g_root_hole_areas = f.holes;
 	GRect at = {0, 0, (float)w, (float)h};
 	bool done = false;
 #ifdef ATL_SKIA_GPU
@@ -1616,7 +1680,7 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 		gpu_current();
 		bool probe = g_root_stats; /* diagnostic GL flush and memory dumps only on request */
 		long g0 = probe ? meminfo_mb("GPUTotal") : 0;
-		RootBuf *rb = root_buf(pw, ph);
+		RootBuf *rb = root_buf(g_root_owner, pw, ph);
 		long g1 = probe ? meminfo_mb("GPUTotal") : 0;
 		if (rb) {
 			/* the buffer still has the window's last frame: only what changed since is drawn again. A window with a
@@ -1783,6 +1847,24 @@ EXPORT void atlskia_root_end(void)
 {
 	if (g_root_depth > 0)
 		g_root_depth--;
+}
+
+/* the view whose render node atlskia_root_render gets next */
+EXPORT void atlskia_root_owner(const void *view)
+{
+#ifdef ATL_SKIA_GPU
+	g_root_owner = view;
+#endif
+}
+
+/* a view left the screen: the next one can have its buffer */
+EXPORT void atlskia_root_gone(const void *view)
+{
+#ifdef ATL_SKIA_GPU
+	for (RootBuf *b : g_rootbufs)
+		if (b->owner == view)
+			b->owner = nullptr;
+#endif
 }
 
 /* the window's render node drawn by Skia into `snapshot` as one texture (1); 0 if it could not be (the caller appends

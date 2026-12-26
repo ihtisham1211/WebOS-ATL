@@ -10,10 +10,11 @@ all of them.
 | `atlcbe/` | `libatlcbe.so` | the web engine helper: `atlvdec --atlcbe=…` loads it and runs LG's own web engine (`libcbe.so`) for Android WebViews | `atlcbe/build.sh` |
 | `atlfix/` | `atlfix32.so` | `LD_PRELOAD` for the runtime: libpulse protocol fix, line-buffered stdout, crash backtraces, `getpwuid` fallback | `build.sh` |
 | `atlimg/` | `atlimg` | icon and splash renderer (WebP, vector and adaptive icons) against the runtime's gdk-pixbuf | `build32.sh` |
+| `atlicon/` | `libatlicon.so` | pixel loops of the manager's `atlicon.py` (app icon and splash), loaded with ctypes; it has the same in Python | `build32.sh` |
 | `atlglprobe/` | `atlglprobe` | the GL driver check `rt/AppRun` runs before each app | `build32.sh` |
 
 - `build.sh [OUT]`: atlvdec and atlfix32.so (docker `debian:stretch-slim`; fails if either needs glibc > 2.24).
-- `build32.sh [OUT]`: atlimg and atlglprobe, inside the runtime's build container (Debian trixie armel,
+- `build32.sh [OUT]`: atlimg, libatlicon.so and atlglprobe, inside the runtime's build container (Debian trixie armel,
   `atl32-build`).
 - `atlcbe/build.sh [OUT]`: libatlcbe.so (stretch, g++ 6, C++11; the TV's own libstdc++ at run time).
 
@@ -49,6 +50,7 @@ all of them.
   `gone`, `backtop`. A local HTTP port carries `addJavascriptInterface` calls from the page (synchronous XHR).
 - Limits: one engine view per app; the engine window is shown only for a WebView of at least 60% of the screen in
   both directions (LG shows the layer full-screen); no `shouldInterceptRequest` or request headers.
+- **Bench without a TV:** `python3 atlcbe/bridgetest.py` runs the JavaScript bridge without the engine.
 - Diagnostics in `<app>/run/cbe/atlcbe.log` (`webview-helper.log` in the app's report): each start-up step once,
   the engine's vtable sizes against the layout, which `WebOSMainDelegate` slots the engine calls, and a crash report
   for the helper and the engine's subprocesses (signal, registers, the code addresses on the stack as

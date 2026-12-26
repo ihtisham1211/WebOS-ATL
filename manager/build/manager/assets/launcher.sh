@@ -33,6 +33,16 @@ cbetrim() { for f in "$R/cbe/cbe.log" "$R/cbe/atlcbe.log"; do
 	[ -f "$f" ] && [ "$(wc -c < "$f")" -gt 262144 ] && tail -c 262144 "$f" > "$f.t" && cat "$f.t" > "$f"
 	rm -f "$f.t"
 done; }
+# Some TVs do not let the manager write into this app's folder. What its page sets then waits in the manager's own
+# folder and is taken over here; the folder is opened for the next time where it is this app's to open.
+W=$M/run/apps/$ID
+if [ -d "$W" ]; then
+	[ -O "$R" ] && chmod 777 "$R" 2>/dev/null
+	[ -f "$W/settings.conf" ] && cp "$W/settings.conf" "$R/settings.conf.new" && mv -f "$R/settings.conf.new" "$R/settings.conf"
+	[ -f "$W/extra-logging-on" ] && touch "$R/extra-logging-on" 2>/dev/null
+	[ -f "$W/extra-logging-off" ] && rm -f "$R/extra-logging-on" "$R/extra-logging-next"
+	[ -f "$W/gpu-again" ] && rm -f "$W/gpu-again" 2>/dev/null && rm -f "$R/gpu-off" "$R/gpu-failed"
+fi
 up() { cut -d' ' -f1 /proc/uptime; }
 rec() { [ -f "$R/runs.log" ] && tail -n 29 "$R/runs.log" > "$R/runs.log.tmp" && mv -f "$R/runs.log.tmp" "$R/runs.log"; echo "$1" >> "$R/runs.log"; }
 # extra logging (the page's switch: extra-logging-on stays until it is turned off; extra-logging-next is an older
@@ -217,8 +227,26 @@ for ps_s in /var/run/pulse/native /run/pulse/native /tmp/pulse/native /var/run/p
 	/var/run/user/*/pulse/native /run/user/*/pulse/native; do
 	[ -S "$ps_s" ] && { PS=$ps_s; break; }
 done
+# LG webOS 3.9 (PulseAudio 2.1 / protocol 26) rejects the extra boolean
+# atlfix adds for LG PulseAudio 15. Query the actual running server, with a
+# bounded timeout; leave unknown/newer servers and explicit settings alone.
+PAENV=
 if [ -n "$PS" ]; then
 	o "sound: PulseAudio at $PS"
+	case " $EXTRA " in
+		*" ATLFIX_NOPA="*) ;;
+		*)
+			if command -v pactl >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+				painfo=$(LC_ALL=C PULSE_SERVER="unix:$PS" timeout 2 pactl info 2>/dev/null) ||
+					painfo=$(LC_ALL=C PULSE_SERVER="unix:$PS" timeout -t 2 pactl info 2>/dev/null) || painfo=
+				if printf '%s\n' "$painfo" | grep -Eq '^Server Protocol Version:[[:space:]]*26$' &&
+				   printf '%s\n' "$painfo" | grep -Eq '^Server Version:[[:space:]]*2[.]1($|[.-])'; then
+					PAENV=ATLFIX_NOPA=1
+					o "sound: legacy PulseAudio 2.1/protocol 26; skipping newer-server extra boolean"
+				fi
+				unset painfo
+			fi ;;
+	esac
 else
 	o "sound: no PulseAudio socket found ($(ls -d /var/run/pulse* /run/pulse* /tmp/pulse* /var/run/user/*/pulse* 2>/dev/null | tr '\n' ' ')); ALSA plays on the hardware device"
 	PS=/var/run/pulse/native
@@ -247,7 +275,7 @@ if grep -qx 'LEANBACK=1' "$D/apk.conf"; then
 fi
 GT0=$(up)
 env $XENV XDG_RUNTIME_DIR=/tmp/xdg WAYLAND_DISPLAY="$S" HOME="$P/home" ANDROID_APP_DATA_DIR="$P/data" $GPUENV \
-	GSK_RENDERER=cairo PULSE_SERVER=unix:$PS \
+	GSK_RENDERER=cairo PULSE_SERVER=unix:$PS $PAENV \
 	SHARUN_ALLOW_LD_PRELOAD=1 LD_PRELOAD="$PRELOAD" \
 	ATL_INPUT_FIFO="$R/ti.in" ATL_IS_TELEVISION=1 ATL_DENSITY=320 WEBOSATL_RUNTIME="$M/rt" ${SKIPLIB:+ATL_SKIP_NATIVES_EXTRACTION=1} \
 	GIO_EXTRA_MODULES= $HWENV $SKIAENV $CBEENV $SPENV $LIBENV $EXTRA \

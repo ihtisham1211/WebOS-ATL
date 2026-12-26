@@ -31,18 +31,23 @@ use the assembled tree. Patch numbers specify application order.
 | 1260 | `MediaCodec`: Dolby Vision video, profiles 5 and 8 through the TV's player, 7 as HDR10 (`ATL_HWDEC_DV=0` off) |
 | 1270 | A hidden view asks for no frame: an animation that goes on in it no longer redraws the window |
 | 1280 | A reused bitmap takes its new size: pictures from an image loader's pool fill their view |
+| 1290 | `Bitmap`: pixels copied from and to a buffer (visualisers, emulators and filters showed no picture) |
+| 1300 | Views embedded in Jetpack Compose are drawn into its render nodes, not only video views |
+| 1310 | Layers of render nodes and views (`setLayerType`): fading edges and shimmer masks work on their own content |
+| 1320 | The background colour of a view that draws itself lies below its drawing |
+| 1330 | Text is drawn as it was measured, with the colours and sizes of its spans; `Paint` measures for real |
+| 1340 | Bold and italic text: a `Typeface` has a weight and a slant, for paints, text views, Compose and spans |
 | 1350 | The buffers of an EGL surface follow the size of its view, and video behind them stays in its place |
-| 1400 | Standard widgets are focus targets; the focus is kept when its view goes away |
-| 1410 | SeekBar and Spinner with the remote |
+| 1360 | The window starts with the size of the display, so a dialog that opens before the first frame gets the whole screen |
+| 1370 | An activity and a dialog of the same size draw into buffers of their own; one that leaves the screen passes its buffer on |
 | 1420 | Game controllers (`AtlGamepads`) |
-| 1430 | `TimeAnimator` runs (leanback's focus highlight) |
 | 1440 | USB devices, audio devices, sensors and features are reported as they are |
-| 1450 | Calls that threw "Unimplemented method" |
-| 1460 | Apps can keep the screen on (`ATL_AWAKE`, answered by the launcher's helper) |
 | 1470 | Network: cable or Wi-Fi, and changes while an app runs |
 | 1480 | Hardware that is not there says so; a 4K display mode where the app's settings allow 4K |
-| 1490 | `AndroidCAStore` holds the system's CA certificates |
-| 1500 | USB devices on a rooted TV, opened by the launcher's root helper; `PendingIntent.send` with a result |
+| 1540 | Standard widgets are focus targets; the focus is kept when its view goes away |
+| 1550 | SeekBar and Spinner with the remote |
+| 1560 | Apps can keep the screen on (`ATL_AWAKE`, answered by the launcher's helper) |
+| 1570 | USB devices on a rooted TV, opened by the launcher's root helper; `PendingIntent.send` with a result |
 
 ## Read or compare the source
 

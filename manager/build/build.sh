@@ -76,6 +76,10 @@ done
 # apps' JPEG, WebP and PNG decoding with NEON (runtime-build/build/32/bmpfix/) in place of the image's
 ATL32_CONTAINER=$C bash "$TOP/runtime-build/build/32/bmpfix/bmpfix.sh" build "$W/bmpfix"
 cp "$W/bmpfix/libatlbmpfix.so" "$RT/atl/lib/java/dex/android_translation_layer/natives/libatlbmpfix.so"
+# GTK's and the manager's SVG pictures (runtime-build/build/32/svgloader/) without librsvg and libxml2
+ATL32_CONTAINER=$C bash "$TOP/runtime-build/build/32/svgloader/svgloader.sh" build "$W/svgloader"
+cp "$W/svgloader/libpixbufloader_svg.so" "$RT/atl/sys/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_svg.so"
+rm -f "$RT/atl/sys/lib/librsvg-2.so.2" "$RT/atl/sys/lib/libxml2.so.2"
 # GTK's matrices with the ARMv7 floating point unit (runtime-build/build/32/graphene/) in place of Debian's
 ATL32_CONTAINER=$C bash "$TOP/runtime-build/build/32/graphene/graphene.sh" build "$W/graphene"
 cp "$W/graphene/libgraphene-1.0.so.0" "$RT/atl/sys/lib/libgraphene-1.0.so.0"
@@ -105,6 +109,9 @@ rmdir "$RT/atl/framework"
 rm -f "$RT/atl/sys/share/mime/"*/*.xml
 # X11 compose tables. Keep xkb: GTK crashes at startup without it.
 rm -rf "$RT/atl/sys/share/X11/locale"
+# What only keyboard settings programs read: drawings of keyboards, and the lists of layouts with their names
+rm -rf "$RT/atl/sys/share/X11/xkb/geometry"
+rm -f "$RT/atl/sys/share/X11/xkb/rules/"*.xml "$RT/atl/sys/share/X11/xkb/rules/"*.lst
 # needed.py treats a dangling symlink as present, which would hide a missing library
 find "$RT/atl/sys/lib" -xtype l -delete
 M=$(python3 "$Z/needed.py" "$RT/atl" | grep -v -e "^libjavascriptcore" -e "^libwebkitgtk" || true)
@@ -112,6 +119,7 @@ M=$(python3 "$Z/needed.py" "$RT/atl" | grep -v -e "^libjavascriptcore" -e "^libw
 python3 "$Z/prepare_runtime.py" "$RT"
 sh -n "$RT/AppRun"
 python3 "$Z/slim.py" align "$RT/atl/lib/java/dex/android_translation_layer/framework-res.apk"
+python3 "$Z/slim.py" store "$RT/atl/lib/java/dex/art/"*-hostdex.jar "$RT/atl/lib/java/dex/android_translation_layer/api-impl.jar"
 # ICU data without what no code of the runtime reads (slim.py). The library holds nothing but the data.
 ICU=$(cd "$RT/atl/sys/lib" && ls libicudata.so.*)
 python3 "$Z/slim.py" icu "$RT/atl/sys/lib/$ICU" "$W/icudt.dat"
@@ -147,8 +155,9 @@ sh "$NAT/build.sh" "$B" > "$W/native.log" 2>&1       # atlvdec, atlfix32.so
 sh "$NAT/atlcbe/build.sh" "$B" > "$W/atlcbe.log" 2>&1 || { tail -20 "$W/atlcbe.log"; exit 1; }
 docker exec "$C" rm -rf /tmp/nrb-src /tmp/nrb-out
 docker cp "$NAT" "$C":/tmp/nrb-src
-docker exec -e SRC=/tmp/nrb-src "$C" sh /tmp/nrb-src/build32.sh /tmp/nrb-out >/dev/null   # atlimg, atlglprobe
+docker exec -e SRC=/tmp/nrb-src "$C" sh /tmp/nrb-src/build32.sh /tmp/nrb-out >/dev/null   # atlimg, libatlicon.so, atlglprobe
 docker cp "$C":/tmp/nrb-out/atlimg "$B/atlimg"
+docker cp "$C":/tmp/nrb-out/libatlicon.so "$B/libatlicon.so"
 # the GL driver check AppRun runs before each app (AppRun.in): in the runtime, next to the programs it checks for
 docker cp "$C":/tmp/nrb-out/atlglprobe "$RT/atl/bin/atlglprobe"; chmod 755 "$RT/atl/bin/atlglprobe"
 # The runtime ships libc.so.6 but not libpthread, librt or libdl, so on webOS 4 (glibc 2.24) the TV's
@@ -210,7 +219,7 @@ docker exec "$C" rm -rf /tmp/nrb-src /tmp/nrb-out /tmp/nrb-x
 echo "== stage"
 mkdir -p "$S/bin" "$S/run"; chmod 777 "$S/run"
 sh "$Z/stage-manager.sh" "$S/bin"
-cp "$B/nrui" "$B/xdgshim" "$B/atlfix32.so" "$B/atlimg" "$B/atlvdec" "$B/libatlcbe.so" "$S/bin/"
+cp "$B/nrui" "$B/xdgshim" "$B/atlfix32.so" "$B/atlimg" "$B/libatlicon.so" "$B/atlvdec" "$B/libatlcbe.so" "$S/bin/"
 cp "$Z/manager/run" "$S/bin/run.sh"   # the manager script; bin/run (the ELF above) execs it
 # USB jail config (rules 4-5): LG's signed dev-mode jail config for 10.3.x, so the manager's own
 # jail (and every wrapper app built from it) mounts the USB sticks webOS mounts itself at /tmp/usb.
@@ -241,9 +250,6 @@ same_file() {
   fi
 }
 same_file "$S/bin/py3/lib/cacert.pem" ../../../rt/atl/sys/etc/ssl/certs/ca-certificates.crt
-for suffix in xml extras.xml lst; do
-  same_file "$S/rt/atl/sys/share/X11/xkb/rules/base.$suffix" "evdev.$suffix"
-done
 # Libraries in bin/py3 that are identical to the runtime's become symlinks into rt/.
 # ld-linux is not one of them (same size, different bytes). _test*.so are CPython test modules.
 for l in libatomic.so.1 libbz2.so.1.0 libc.so.6 libcrypto.so.3 libexpat.so.1 libgcc_s.so.1 liblzma.so.5 libm.so.6 libssl.so.3 libz.so.1 libzstd.so.1; do
@@ -262,7 +268,7 @@ M=$(python3 "$Z/needed.py" "$S/bin/py3")
 find "$S/bin/py3" \( -type f -o -type l \) -exec readlink -f {} + | sort -u > "$W/keep"
 python3 "$Z/slim.py" gaps "$W/keep" "$S/rt" "$S/bin/py3"
 # licence notices, generated from the runtime build's pins, packages.lock and Debian copyright files
-python3 "$Z/mklicenses.py" --root "$TOP" --stage "$S/licenses" --variant nonroot --py3 "$S/bin/py3" --runtime-sqfs "$IMG" --container "$C"
+python3 "$Z/mklicenses.py" --root "$TOP" --stage "$S/licenses" --variant nonroot --py3 "$S/bin/py3" --runtime-sqfs "$IMG" --container "$C" --nanosvg "$W/svgloader/nanosvg.LICENSE.txt"
 # uninstall cleanup (nrmgr.py): the manager's marker service in this package, the helper as bin/clean.ipk
 SV=$W/services/io.github.sarahahzub.webosatl.service; mkdir -p "$SV"
 cp "$Z/manager/service/service.js" "$SV/service.js"

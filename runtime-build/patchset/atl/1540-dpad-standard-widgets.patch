@@ -1,6 +1,6 @@
-From 638193ec3934923c5deffe354eb8635df42a3507 Mon Sep 17 00:00:00 2001
+From 1e27af9f9a7e13f318976730c1db6ce9058dfeb5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 24 Dec 2026 12:51:09 -0600
+Date: Sat, 26 Dec 2026 11:56:11 -0600
 Subject: [PATCH] D-pad: standard widgets take the focus, and it is not lost
 
 EditText, check boxes, switches, SeekBar and Spinner were no focus targets of the arrows, so forms and settings

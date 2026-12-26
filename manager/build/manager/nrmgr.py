@@ -9,6 +9,7 @@ runtime (<manager>/rt). The IPK is built here and installed with appInstallServi
 Problem reports (report.py): each app's card has "Get report" (a zip of its last 3 runs' logs, private details
 blanked), "Copy summary" and an "Extra logging" switch (stays on until turned off); the TV window shows a QR code of the page (run/qr.png).
 """
+import errno
 import hashlib
 import http.client
 import http.server
@@ -280,7 +281,7 @@ def installed():
                     "av": "old" if st.get("ENV_ATL_AV_MODE", "B").upper() != "B" else "new",
                     "mb": round(size / 1048576.0, 1),
                     "ver": app_version(d) or "",
-                    "xl": report.extra_requested(os.path.join(APPS, d, "run")),
+                    "xl": extra_requested(d),
                     "xl_once": not launcher_keeps_extra(d),
                     "usb": app_usb_state(d),
                     "usb_cache_bad": storage_files.usb_cache_has_zero_bytes(os.path.join(APPS, d))})
@@ -294,10 +295,68 @@ def app_version(appid):
         return None
 
 
+# Some TVs do not let the manager write into an app's folder (seen on webOS 4.10). What the page sets for the app then
+# waits in run/apps/<app>/, and the app's launcher takes it over at its next start: settings.conf, extra-logging-on or
+# -off, gpu-again. A write that works again removes what waited.
+def _waiting(appid, name=""):
+    return os.path.join(RUN, "apps", appid, name)
+
+
+def _refused(e):
+    return e.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+
+
+def folder_facts(path):
+    """owner and mode of a folder, for the log and the report"""
+    try:
+        st = os.stat(path)
+        return "%o uid %d gid %d" % (st.st_mode & 0o7777, st.st_uid, st.st_gid)
+    except OSError as e:
+        return e.strerror or str(e)
+
+
+def app_folder_facts(appid):
+    d = os.path.join(APPS, appid)
+    return "%s; run %s; bin %s; manager uid %d" % (folder_facts(d), folder_facts(os.path.join(d, "run")),
+                                                   folder_facts(os.path.join(d, "bin")), os.getuid())
+
+
+def _wait(appid, name, data, e):
+    """keep what the app's folder refused (e)"""
+    log("%s: %s not written (%s), it waits for the app's next start. Folder: %s" % (appid, name, e, app_folder_facts(appid)))
+    d = _waiting(appid)
+    if not os.path.isdir(d):
+        os.makedirs(d)
+        os.chmod(d, 0o777)  # the app, another uid, removes gpu-again
+    _publish(_waiting(appid, name), data, 0o644)
+
+
+def _waited(appid, *names):
+    """these no longer wait; without names: nothing does"""
+    if not names:
+        shutil.rmtree(_waiting(appid), ignore_errors=True)
+    for name in names:
+        try:
+            os.remove(_waiting(appid, name))
+            os.rmdir(_waiting(appid))
+        except OSError:  # it did not wait, or something else still does
+            pass
+
+
+def _saved(appid, text):
+    """the page's message for something saved. An app whose launcher does not look into run/apps needs a new one"""
+    if os.path.isdir(_waiting(appid)) and not launcher_takes_over(appid):
+        upgrade_launcher_stamp(appid)
+        if not launcher_takes_over(appid):
+            return "saved. This TV does not let ATL WebOS change the app's files: tap Reinstall on the app once, then it applies"
+    return text
+
+
 def read_settings(appid):
     st = {}
+    p = _waiting(appid, "settings.conf")
     try:
-        for line in open(os.path.join(APPS, appid, "run", "settings.conf")):
+        for line in open(p if os.path.exists(p) else os.path.join(APPS, appid, "run", "settings.conf")):
             if "=" in line:
                 k, v = line.rstrip("\n").split("=", 1)
                 st[k] = v
@@ -352,19 +411,25 @@ def _set_settings(appid, dpad=None, cursor=None, hw=None, skia=None, av=None, st
     elif av == "old":
         st["ENV_ATL_AV_MODE"] = "A"
     st.pop("WEBVIEW", None)  # the old per-app WebView setting: WebViews always run on the TV's engine now
-    p = os.path.join(APPS, appid, "run", "settings.conf")
+    text = "".join("%s=%s\n" % kv for kv in sorted(st.items()))
     try:
-        _publish(p, "".join("%s=%s\n" % kv for kv in sorted(st.items())), 0o644)
+        try:
+            _publish(os.path.join(APPS, appid, "run", "settings.conf"), text, 0o644)
+            _waited(appid, "settings.conf")
+        except OSError as e:
+            if not _refused(e):
+                raise
+            _wait(appid, "settings.conf", text, e)
     except OSError as e:
         return False, "cannot save (%s)" % e
     if skia == "gpu":
         # An explicit GPU selection retries a previous per-app crash fallback.
         try:
             if gpu_again(appid):
-                return True, "GPU drawing will retry on the next launch"
+                return True, _saved(appid, "GPU drawing will retry on the next launch")
         except OSError:
             return False, "Cannot clear the previous GPU failure"
-    return True, "saved: applies the next time the app starts"
+    return True, _saved(appid, "saved: applies the next time the app starts")
 
 
 # ---------------------------------------------------------------- general settings (all apps)
@@ -469,17 +534,23 @@ def free_mb():
         return None
 
 
+def _need_mb(apk, resource_size, nlib, compiled, stored_dex):
+    """MB to install and prepare an app. Counted: the IPK in run/work and the app folder (twice the APK; dex stored in it
+    is at least two fifths smaller in the IPK), the native libraries and the verified dex the preparation writes
+    (prepare_app: what the first start used to add), the shared runtime cache once, and a margin."""
+    shared = 0 if _shared_dir_ok(os.path.join(SHARED, _stamp_key(prep_stamp()))) else 10 << 20
+    return ((2 * (apk + resource_size) - stored_dex * 2 // 5 + nlib + compiled + shared) >> 20) + 20
+
+
 def room_for(apk_path, resource_size=0):
-    """None if the TV has room to build, install and prepare this APK, else the message for the page. Counted: the
-    IPK in run/work and the app folder (twice the APK), the native libraries and the verified dex the preparation
-    writes (prepare_app: what the first start used to add), the shared runtime cache once, and a margin."""
+    """None if the TV has room to build, install and prepare this APK, else the message for the page"""
     apk = os.path.getsize(apk_path)
     try:
         _libs, nlib, ndex = _apk_parts(apk_path)
+        stored = bundleapk.stored_dex(apk_path)
     except Exception:
-        nlib, ndex = 0, apk
-    shared = 0 if _shared_dir_ok(os.path.join(SHARED, _stamp_key(prep_stamp()))) else 10 << 20
-    need = ((2 * (apk + resource_size) + nlib + ndex + shared) >> 20) + 20
+        nlib, ndex, stored = 0, apk, 0
+    need = _need_mb(apk, resource_size, nlib, ndex, stored)
     free = free_mb()
     if free is not None and free < need:
         return ("not enough free space on the TV: this app needs about %d MB once installed and prepared, %d MB free. "
@@ -535,7 +606,7 @@ def _art_name(dex_path, ext):
 def _apk_parts(apk_path):
     """the native libraries ATL unpacks from the APK as (zip entry, target under the data dir) - armeabi-v7a, then
     armeabi ones not already there, as main.c's two extract_from_apk calls - and the bytes of those libraries and
-    of the APK's dex files (a verify-only vdex holds about the dex)"""
+    of the compiled code: a verify-only vdex holds the APK's dex, or a small part of that for dex ART maps from the APK"""
     import zipfile
     libs, seen, nlib = [], set(), 0
     with zipfile.ZipFile(apk_path) as z:
@@ -551,7 +622,8 @@ def _apk_parts(apk_path):
                         libs.append((i.filename, t))
                         nlib += i.file_size
         ndex = sum(i.file_size for i in infos if re.match(r"classes\d*\.dex$", i.filename))
-    return libs, nlib, ndex
+    stored = bundleapk.stored_dex(apk_path)
+    return libs, nlib, ndex - stored + stored // 20
 
 
 def _mkdirs_world(path):
@@ -1509,6 +1581,7 @@ def problem_report(appid):
     fields = [("Build", "ATL WebOS Non-Rooted, manager %s" % mv), ("Runtime", rtv)] + gpu_fields()
     if appid == "all":
         apps = [(a["id"], os.path.join(APPS, a["id"])) for a in installed()]
+        fields += [("App folder", "%s: %s" % (i, app_folder_facts(i))) for i, _d in apps]
         files = [("manager/%s" % n, os.path.join(RUN, n))
                  for n in ("manager.log", "nrmgr.log", "nrmgr.out", "nrui.log", "shim.log")]
         files.append(("manager/gpu.txt", gpu_check().get("_raw", "").encode()))
@@ -1539,6 +1612,7 @@ def problem_report(appid):
     # the manager's own last two starts: how its window ended ("ATL closed" while the app kept running)
     files += [("manager/%s.log%s" % (n, prev), os.path.join(RUN, "%s.log%s" % (n, prev)))
               for n in ("manager", "nrui", "shim") for prev in ("", ".prev")]
+    fields.append(("App folder", app_folder_facts(appid)))
     return report.app_report(appid, d, logs, fields, files, settings=read_settings(appid))
 
 
@@ -1644,6 +1718,17 @@ GPU_PARTS = (rb'(?s)(?<=\nGPUENV=ATL_GPU_WL=1\n).*?(?=# ATL accepts multiple APK
              rb'(?s)(?<=\n)# a crash or failure within a minute on the GPU.*')
 
 
+# launchers made before 0.2.255 do not look for what waits in run/apps/<app>/: RUN_SH's lines for it go before the same
+# line of theirs
+UP_RUN = b"up() { cut -d' ' -f1 /proc/uptime; }\n"
+WAIT_DIR = b"W=$M/run/apps/$ID\n"
+WAIT_RUN = RUN_SH.encode()[RUN_SH.encode().index(b"# Some TVs do not let the manager write"):RUN_SH.encode().index(UP_RUN)]
+
+
+def launcher_takes_over(appid):
+    return WAIT_DIR in _launcher(appid)[1]
+
+
 def _gpu_rule(script):
     """an app's launcher with the GPU rule of RUN_SH"""
     now = [re.findall(part, RUN_SH.encode()) for part in GPU_PARTS]
@@ -1663,6 +1748,11 @@ def gpu_again(appid):
             off = name == "gpu-off"
         except FileNotFoundError:
             pass
+        except OSError as e:
+            if not _refused(e):
+                raise
+            _wait(appid, "gpu-again", "", e)
+            off = name == "gpu-off"
     return off
 
 
@@ -1683,6 +1773,8 @@ def upgrade_launcher_stamp(appid):
     for old, changed in INPUT_RUN + SOCKET_RUN:
         if old in new and changed not in new and changed.decode() in RUN_SH:
             new = new.replace(old, changed, 1)
+    if WAIT_DIR not in new and new.count(UP_RUN) == 1:
+        new = new.replace(UP_RUN, WAIT_RUN + UP_RUN)
     new = _gpu_rule(new)
     # Upgrade both the legacy launcher and the first private launcher,
     # which refused to start after the developer-mode boot permission reset.
@@ -1736,17 +1828,34 @@ def upgrade_app_helpers(appid):
     return done
 
 
+def extra_requested(appid):
+    for name, on in (("extra-logging-on", True), ("extra-logging-off", False)):
+        if os.path.exists(_waiting(appid, name)):
+            return on
+    return report.extra_requested(os.path.join(APPS, appid, "run"))
+
+
 def extra_logging(appid, on=True):
     if not appid.startswith(PREFIX) or "/" in appid or not os.path.isdir(os.path.join(APPS, appid, "run")):
         return False, "unknown app"
+    names = ("extra-logging-on", "extra-logging-off")
     try:
-        report.request_extra(os.path.join(APPS, appid, "run"), on)
+        try:
+            report.request_extra(os.path.join(APPS, appid, "run"), on)
+            _waited(appid, *names)
+        except OSError as e:
+            if not _refused(e):
+                raise
+            _waited(appid, names[on])
+            _wait(appid, names[not on], "", e)
     except OSError as e:
         return False, "cannot save (%s)" % e
     if not on:
-        return True, "extra logging is off from the next start of the app"
+        return True, _saved(appid, "extra logging is off from the next start of the app")
     if not helper_moved(appid) and not launcher_keeps_extra(appid):
         upgrade_launcher_extra(appid)
+    if os.path.exists(_waiting(appid, names[0])) and not launcher_takes_over(appid):
+        return True, _saved(appid, "")
     if not launcher_keeps_extra(appid):
         return True, ("extra logging is on for the next start only: this app was installed by an older ATL WebOS, "
                       "tap Reinstall once so it stays on. Open the app on the TV, make the problem happen, then tap Get report")
@@ -1942,6 +2051,7 @@ def needs_gl(apk_path):
 
 
 COMPANION = "/tmp/usb/atl-store"
+COMPANION_ID = "io.github.sarahahzub.atlstorage"
 
 
 def helper_moved(appid):
@@ -1959,8 +2069,11 @@ def queue_usb_apk(appid, apk_path, resources):
     if resources or os.path.lexists(os.path.join(APPS, appid, "density.apk")):
         return False, "Restore this split app internally before updating it"
     try:
-        if not os.path.isfile(os.path.join(APPS, appid, "app.apk")) or not os.path.isdir(inbox):
+        live = os.path.join(APPS, appid, "app.apk")
+        if not os.path.isfile(live) or not os.path.isdir(inbox):
             return False, "Connect USB and enable updates in ATL USB Storage first"
+        if bundleapk.is_compact(live):  # the helper would refuse it at every sync, before the other apps' updates
+            return False, "Restore this app to internal storage in ATL USB Storage before updating it"
         with tempfile.NamedTemporaryFile(dir=inbox, delete=False) as tmp:
             try:
                 with open(apk_path, "rb") as source:
@@ -2000,8 +2113,29 @@ def _unlink_usb_cache(appid):
     return _usb_app_dir({"mount": drive}, appid) if drive else None
 
 
-def install_apk(apk_path, src, resources=None):
-    """APK file -> webOS app; returns (ok, message)"""
+def _compact(apk_path, title, resource_size=0):
+    """An APK of our own (an upload, a download, a merged bundle) stores its code once on the TV, if there is room for the
+    larger file. ATL USB Storage updates an app it moved only if both APKs have an intact signature, so where it is in
+    use the APK stays as it came."""
+    if os.path.isdir(COMPANION) or os.path.isdir(os.path.join(APPS, COMPANION_ID)):
+        return
+    try:
+        status("preparing %s" % title)
+        free, before, nlib = free_mb(), os.path.getsize(apk_path), _apk_parts(apk_path)[1]
+
+        def fits(size, dex):
+            if free is None:
+                return True
+            need = _need_mb(size, resource_size, nlib, dex // 20, dex)
+            return size >> 20 < free - 20 and need << 20 <= (free << 20) + before - size
+        if bundleapk.compact_apk(apk_path, fits):
+            log("install: %s stored once: APK %d -> %d bytes" % (title, before, os.path.getsize(apk_path)))
+    except Exception as e:  # installed as it came
+        log("install: APK kept as it came:", repr(e))
+
+
+def install_apk(apk_path, src, resources=None, compact=False):
+    """APK file -> webOS app; returns (ok, message). compact: the file may be rewritten"""
     if not runtime_available():
         _on, target = runtime_on_usb()
         return False, ("the shared runtime is on the USB drive %s, which is not connected — reconnect it to install apps"
@@ -2034,8 +2168,12 @@ def install_apk(apk_path, src, resources=None):
             log("install %s: GPU on again (run/gpu-off removed)" % appid)
     except OSError:
         pass
+    if not os.path.isdir(os.path.join(APPS, appid)):
+        _waited(appid)  # of an earlier install that was removed on the TV's home screen
     if helper_moved(appid):
         return queue_usb_apk(appid, apk_path, resources)
+    if compact:
+        _compact(apk_path, title, len(resources) if resources else 0)
     full = room_for(apk_path, len(resources) if resources else 0)
     if full:
         status("%s: %s" % (title, full))
@@ -2171,6 +2309,7 @@ def remove_app(appid, allow_legacy=False):
     log("dev/remove", appid, out.replace("\n", " ")[-400:])
     for _ in range(20):
         if not os.path.isdir(os.path.join(APPS, appid)):
+            _waited(appid)
             _rm, left = _remove_usb_trees(appid)
             cleanup_helper_sync()
             status("removed %s" % appid)
@@ -2369,7 +2508,7 @@ def _install_file(path, name):
                 return False, str(e)
             if entry:
                 rep["picked"].append(entry)
-            ok, msg = install_apk(out, name, resources)
+            ok, msg = install_apk(out, name, resources, compact=True)
             if ok:
                 picked = ", ".join(rep.get("picked") or []) or "base only"
                 msg = "%s (bundle: %s)" % (msg, picked)
@@ -2386,7 +2525,7 @@ def _install_file(path, name):
     if abis and not abis & {"armeabi-v7a", "armeabi"}:
         return False, ("This APK is for %s only, and the TV needs 32-bit ARM. Download the armeabi-v7a "
                        "(or universal) version of the app." % ", ".join(sorted(abis)))
-    return install_apk(path, name)
+    return install_apk(path, name, compact=True)
 
 
 def _apk_abis(path):

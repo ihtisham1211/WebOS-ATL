@@ -6,7 +6,6 @@ Release notes: the section of a version is the text of its GitHub release.
 
 - **Game controllers work in apps.** Controllers connected to the TV by USB or Bluetooth reach apps as on Android, several at once, with sticks, triggers and rumble, and can be plugged in while an app runs. In apps that do not know controllers, the stick and D-pad move the focus, A is OK and B is back. A TV can keep its input devices from apps (an OLED83C6 does): there they need root, see below. Not tried with a real controller yet.
 - **The remote reaches more of the screen.** Text fields, check boxes, switches, sliders and drop-down lists take the focus, sliders move with LEFT and RIGHT, and a drop-down list opens with OK. When the focused item disappears, the focus stays at its place instead of going back to the start. Lists are entered at the top, not some rows down.
-- **The focused card stands out in Android TV apps.** The zoom of the focused card, which most of them use, was never drawn.
 - **The next video no longer stays black.** A video opened within seconds of another one, with a different kind of sound (44.1 kHz, mono) or none, had sound but no picture. HDR video after SDR video of the same size was shown without its HDR data, and a TV that refused the player's sound setup late showed nothing: it now uses the TV's other decoder. After a gap in the sound, the next video could also start up to a second out of step.
 - **Apps learn what the TV has.** The volume was always reported as 0, which some players take for muted. USB devices, the sound output and the system's features are listed, and sensors a TV does not have are reported as missing. An app's page has a switch for a microphone (off by default).
 - **No screen saver over games and slide shows.** Apps that ask for the screen to stay on now get it, also with hardware video turned off.
@@ -14,14 +13,55 @@ Release notes: the section of a version is the text of its GitHub release.
 - **4K video as a setting.** An app's page has a switch for video above 1080p (off by default, it needs more memory). The setting existed only as a file entry, and the display still reported 1080p to players.
 - **Missing hardware says so.** Recording to a file, cameras, the tuner and HDMI-CEC pretended to work and did nothing.
 - **Rooted TVs: more hardware and speed.** When Homebrew Channel runs as root, each app gets a small root helper while it is open. It opens game controllers the TV keeps from apps, gives the app a higher priority, and asks the TV to keep its processor and graphics chip at full speed. Seen working on an OLED83C6 (webOS 11.2), whose graphics chip has no such setting; controllers and USB devices are not tried on a TV yet. With **USB devices** turned on for an app (off by default), the app can also talk to USB devices such as serial adapters. USB drives stay out of reach. TVs without root work as before.
-- **Apps that load over Chromium's network code leave the processor alone.** Their idle threads never slept: in SmartTube they used almost half of an OLED83C6's processor while a video played.
 - **Messages an app asks to get back arrive.** `PendingIntent.send` with a result did nothing; it now sends.
-- **Apps that check the system's certificates start.** Android's certificate store was empty, so apps that build their secure connections from it closed or could not connect.
 - **A video the TV refuses no longer ends hardware video.** When the TV refused a video's sound or its Dolby Vision, the second try closed the video helper. The video now plays without them.
-- **Fewer apps close by themselves.** Some calls in menus, dialogs, scrolling screens and password fields closed the app.
-- **USB drives.** Moving an app to a FAT or exFAT stick no longer fails, the originals are deleted only once the copy is on the stick, an app is found again when the stick gets another device name, and an update of an app on USB no longer keeps its old compiled code.
-- **The manager is more exact.** Reinstall and Uninstall work for apps with an apostrophe in the title, an install is reported only when it is complete, an app that could not start no longer counts as running, plain APKs with other files inside are no longer taken for bundles, and `universal.apk` bundles install.
-- **Going Home no longer drops an app at once** after it had been away longer than the limit before, and video no longer keeps 64 picture buffers open.
+## 0.2.260
+
+- **A smaller download, and more free storage.** The package is about 10 MB smaller, on the TV too. Apps you install from now on take less room as well, because their code is stored once instead of twice: about a fifth less over the apps we tried. For an app you already have, install its APK again.
+- **Faster installs.** An app's icon and start picture are made about ten times faster. In our tests that saved one to two seconds for most apps, and more for apps with a very large icon.
+- **Less work and memory for pictures.** Pictures are decoded at the size an app asks for, not larger. An app that only shows a still screen no longer keeps the processor busy for the frame around the selected item.
+- **Fewer apps that close by themselves.** An app that reads the TV's ID the old way, or that uses an animation without a name, no longer closes.
+- **webOS 3: sound.** Apps were silent on TVs with the old sound server. Hardware video is prepared there but off by default. webOS 3 is still not officially supported.
+
+## 0.2.259
+
+- **Much less work for the processor while some apps play.** Apps that load over the network with Google's Cronet library kept several threads busy for nothing: a wait with a time limit ended at once and started again, about 20,000 times a second. In a video app on our test TV, playing took between one and a half and two processor cores. It now takes less than half of one.
+
+## 0.2.258
+
+- **Some apps with ads no longer close shortly after their start.** ATL WebOS prepares an app's code when you install it. For some apps this went wrong: they closed as soon as they asked for the advertising ID. Apps you have installed are prepared again after the update.
+- **Newer apps that ask for the TV's chip start.** Android answers "unknown" when there is no value, ATL WebOS gave none, and some apps closed at once.
+- **webOS 3: apps are installed completely.** The installer there left out the files that start an app. webOS 3 is still not officially supported.
+
+## 0.2.257
+
+- **Animations come to their end.** An animation that was reversed or moved while it ran stood still and kept the processor busy, and so did the one for the focused card in Android TV apps, which 0.2.256 started. They now run and stop as on Android. The card itself is not zoomed yet: ATL WebOS cannot scale views.
+
+## 0.2.256
+
+- **Animation of the focused card, not finished.** Many Android TV apps animate the card you are on. That animation now starts, but it stands still and keeps the processor busy. In 0.2.257 it runs and stops.
+- **Fewer apps that close by themselves.** Some calls in menus, dialogs, scrolling lists and password fields closed the app, although Android does nothing special there.
+- **Secure connections in more apps.** Apps that ask Android for its list of trusted certificates got an empty one, and could refuse every connection. They now get the full list.
+- **Apps on a USB drive.** Moving an app to a FAT or exFAT drive works, the original is removed only when the copy is complete, and the app is found again when the drive comes back under another name.
+- **Installing.** Bundles with a `universal.apk` are accepted, an APK that holds other APKs is no longer taken for a bundle, and an apostrophe in an app's name no longer breaks Reinstall and Uninstall.
+- **Long sessions and the Home button.** Files of old GPU pictures stayed open while an app ran; they are closed now. An app you came back to is no longer closed at once by the next press of Home.
+
+## 0.2.255
+
+- **Settings can be saved on every TV.** On a TV with webOS 4.10, changing an app's setting failed with "Permission denied", because ATL WebOS may not write into the app's folder there. The setting is now kept in its own folder, and the app takes it over at its next start. The same goes for Extra logging and for another try with the GPU. If the page asks for it, tap Reinstall on the app once.
+- **Reports show more.** A report names the owner and the permissions of an app's folders, which such a problem needs.
+
+## 0.2.254
+
+- **Less memory in apps that draw their own pictures.** Pictures an app had already dropped stayed in memory, up to 256 of them. A music visualiser grew to 690 MB within a minute; it now stays below 450 MB.
+- **Fewer crashes in apps with native code.** Android hands out memory at addresses divisible by 16, ATL only by 8. An app that relies on it could close at the start.
+- **Sound in more apps.** Native audio engines that send float samples were refused and stayed silent.
+- **Pictures that apps draw themselves appear.** Visualisers, emulators and picture filters showed an empty picture.
+- **Apps made with Jetpack Compose show more of their content.** Pictures and texts embedded in them could be missing, and fading edges and loading placeholders left see-through bands.
+- **Text is complete.** The last letters of a text could be cut off, and words lost their own colours.
+- **Bold and italic text.** Headings in many apps were shown in normal weight.
+- **Complete dialogs.** A message that opens together with the app got a quarter of the screen, and its buttons could be missing.
+- **Dialogs stay visible.** The app behind a full-screen dialog could draw over it.
 
 ## 0.2.253
 

@@ -1,6 +1,6 @@
-From a4342c76fde71d534fd1ac23b47b2f94e5e96a27 Mon Sep 17 00:00:00 2001
+From b53039ff278039e91410726f6de0c7088049d292 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 24 Dec 2026 12:51:09 -0600
+Date: Sat, 26 Dec 2026 11:56:11 -0600
 Subject: [PATCH] SeekBar and Spinner work with the remote
 
 LEFT and RIGHT move a SeekBar by a twentieth of its range, as on Android; before, only a pointer could move it. Its
@@ -152,7 +152,7 @@ index ea28495..2f03a43 100644
  	public int getThumbOffset() { return 0; }
  
 diff --git a/src/api-impl/android/widget/ProgressBar.java b/src/api-impl/android/widget/ProgressBar.java
-index a7199e6..1b2a8d7 100644
+index f409bfd..8c50ef1 100644
 --- a/src/api-impl/android/widget/ProgressBar.java
 +++ b/src/api-impl/android/widget/ProgressBar.java
 @@ -33,8 +33,7 @@ public class ProgressBar extends View {
@@ -165,38 +165,39 @@ index a7199e6..1b2a8d7 100644
  				}
  			};
  		a.recycle();
-@@ -58,7 +57,7 @@ public class ProgressBar extends View {
+@@ -58,8 +57,8 @@ public class ProgressBar extends View {
  
  	public void setIndeterminate(boolean indeterminate) {
  		native_setIndeterminate(indeterminate);
--		indeterminate = true;
 +		this.indeterminate = indeterminate; /* it set the parameter: isIndeterminate() never changed */
+ 		atlLookChanged();
+-		indeterminate = true;
  	}
  
  	public Drawable getProgressDrawable() {
-@@ -71,7 +70,7 @@ public class ProgressBar extends View {
+@@ -72,7 +71,7 @@ public class ProgressBar extends View {
  
  	public void setMax(int max) {
  		this.max = max;
 -		native_setProgress(widget, progress / (float)max);
 +		native_setProgress(widget, max > 0 ? progress / (float)max : 0);
+ 		atlLookChanged();
  	}
  
- 	public int getMax() {
-@@ -84,7 +83,7 @@ public class ProgressBar extends View {
+@@ -86,7 +85,7 @@ public class ProgressBar extends View {
  		else if (progress < 0)
  			progress = 0;
  		this.progress = progress;
 -		native_setProgress(widget, progress / (float)max);
 +		native_setProgress(widget, max > 0 ? progress / (float)max : 0);
+ 		atlLookChanged();
  	}
  
- 	public void setProgress(int progress, boolean animate) {
 diff --git a/src/api-impl/android/widget/SeekBar.java b/src/api-impl/android/widget/SeekBar.java
-index 56948c2..b26dde4 100644
+index 33bc6a0..eaf36cc 100644
 --- a/src/api-impl/android/widget/SeekBar.java
 +++ b/src/api-impl/android/widget/SeekBar.java
-@@ -33,16 +33,41 @@ public class SeekBar extends AbsSeekBar {
+@@ -33,18 +33,43 @@ public class SeekBar extends AbsSeekBar {
  
  	@Override
  	public void setMax(int max) {
@@ -206,6 +207,7 @@ index 56948c2..b26dde4 100644
 +		native_setMax(widget, this.max);
 +		if (getProgress() > this.max)
 +			setProgress(this.max);
+ 		atlLookChanged();
  	}
  	@Override
  	public void setProgress(int progress) {
@@ -225,6 +227,7 @@ index 56948c2..b26dde4 100644
 +			return false;
  		this.progress = progress;
  		native_setProgress(widget, progress);
+ 		atlLookChanged();
 +		if (listener != null)
 +			listener.onProgressChanged(this, progress, fromUser);
 +		return true;

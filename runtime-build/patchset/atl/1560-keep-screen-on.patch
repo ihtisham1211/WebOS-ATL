@@ -1,6 +1,6 @@
-From 3ef8d2652fc7efc0f1a8aeef957e7a0f88d26b81 Mon Sep 17 00:00:00 2001
+From b803e1fc7b8b09329bf262177312ef4e7dd508e0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 24 Dec 2026 13:27:17 -0600
+Date: Sat, 26 Dec 2026 11:56:11 -0600
 Subject: [PATCH] Apps can keep the screen on
 
 FLAG_KEEP_SCREEN_ON was 0 and Window's flags did nothing; views, players and wake locks asked GTK, which webOS does not
@@ -19,10 +19,10 @@ ATL now writes to the file ATL_AWAKE names whether anything of the app wants the
  8 files changed, 69 insertions(+), 12 deletions(-)
 
 diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
-index b8d0d4f..0ff8252 100644
+index be9a693..ad13751 100644
 --- a/src/api-impl/android/app/Activity.java
 +++ b/src/api-impl/android/app/Activity.java
-@@ -609,6 +609,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -608,6 +608,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  
  	protected void onDestroy() {
  		Slog.i(TAG, "- onDestroy - yay!");
@@ -31,7 +31,7 @@ index b8d0d4f..0ff8252 100644
  		unregisterPending();
  
 diff --git a/src/api-impl/android/atl/ATLTv.java b/src/api-impl/android/atl/ATLTv.java
-index 438c0f0..dec9efb 100644
+index d7b8634..d7e96e5 100644
 --- a/src/api-impl/android/atl/ATLTv.java
 +++ b/src/api-impl/android/atl/ATLTv.java
 @@ -8,6 +8,27 @@ public final class ATLTv {
@@ -203,10 +203,10 @@ index a834a35..2913fb5 100644
  
  		/**
 diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
-index a0d99a9..458ed5d 100644
+index 8dea496..d41e1f4 100644
 --- a/src/api-impl/android/view/View.java
 +++ b/src/api-impl/android/view/View.java
-@@ -2788,9 +2788,13 @@ public class View implements Drawable.Callback {
+@@ -2837,9 +2837,13 @@ public class View implements Drawable.Callback {
  
  	private boolean keepScreenOn = false;
  	private static native void native_keep_screen_on(long widget, boolean keepScreenOn);
@@ -221,7 +221,7 @@ index a0d99a9..458ed5d 100644
  		keepScreenOn = screenOn;
  	}
  
-@@ -2828,7 +2832,7 @@ public class View implements Drawable.Callback {
+@@ -2877,7 +2881,7 @@ public class View implements Drawable.Callback {
  			onAttachStateChangeListener.onViewAttachedToWindow(this);
  		}
  		if (keepScreenOn)
@@ -230,7 +230,7 @@ index a0d99a9..458ed5d 100644
  		if (floating_observer != null) {
  			getViewTreeObserver().merge(floating_observer);
  			floating_observer = null;
-@@ -2839,7 +2843,7 @@ public class View implements Drawable.Callback {
+@@ -2888,7 +2892,7 @@ public class View implements Drawable.Callback {
  			onAttachStateChangeListener.onViewDetachedFromWindow(this);
  		}
  		if (keepScreenOn)
@@ -240,11 +240,11 @@ index a0d99a9..458ed5d 100644
  	}
  
 diff --git a/src/api-impl/android/view/Window.java b/src/api-impl/android/view/Window.java
-index 9989bac..3abffe4 100644
+index a8e3f41..b0cb465 100644
 --- a/src/api-impl/android/view/Window.java
 +++ b/src/api-impl/android/view/Window.java
-@@ -107,9 +107,12 @@ public class Window {
- 		set_jobject(native_window, this);
+@@ -113,9 +113,12 @@ public class Window {
+ 			remove_gtk_background(native_window);
  	}
  
 -	public void addFlags(int flags) {}
@@ -259,7 +259,7 @@ index 9989bac..3abffe4 100644
  
  	public final Callback getCallback() {
  		return this.callback;
-@@ -208,6 +211,7 @@ public class Window {
+@@ -217,6 +220,7 @@ public class Window {
  		if (params.screenBrightness != -1)
  			set_screen_brightness(params.screenBrightness);
  		this.params = params;
