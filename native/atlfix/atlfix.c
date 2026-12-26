@@ -75,17 +75,19 @@ static void *pa_sym(void *h, const char *name)
 
 EXPORT void pa_pstream_send_tagstruct_with_creds(pa_pstream *p, pa_tagstruct *t, const void *creds)
 {
-	if (!real_send) {
+	if (!__atomic_load_n(&real_send, __ATOMIC_ACQUIRE)) {
 		void *h = NULL;
 		dl_iterate_phdr(find_pulsecommon, &h);
-		real_send = pa_sym(h, "pa_pstream_send_tagstruct_with_creds");
+		void (*send)(pa_pstream *, pa_tagstruct *, const void *) = pa_sym(h, "pa_pstream_send_tagstruct_with_creds");
 		ts_data = pa_sym(h, "pa_tagstruct_data");
 		ts_put_boolean = pa_sym(h, "pa_tagstruct_put_boolean");
 		pa_off = getenv("ATLFIX_NOPA") != NULL || !ts_data || !ts_put_boolean;
-		if (logit || !real_send)
-			fprintf(stderr, "atlfix: libpulsecommon %p send %p data %p putb %p\n", h, (void *)real_send, (void *)ts_data, (void *)ts_put_boolean);
-		if (!real_send)
+		if (logit || !send)
+			fprintf(stderr, "atlfix: libpulsecommon %p send %p data %p putb %p\n", h, (void *)send, (void *)ts_data, (void *)ts_put_boolean);
+		if (!send)
 			abort(); /* cannot happen: we were called from libpulse, so libpulsecommon is loaded */
+		/* last: a second player that opens its first stream at this moment must not send it without the boolean */
+		__atomic_store_n(&real_send, send, __ATOMIC_RELEASE);
 	}
 	if (!pa_off) {
 		size_t n = 0;
