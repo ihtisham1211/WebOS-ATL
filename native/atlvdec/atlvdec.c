@@ -869,6 +869,13 @@ static void do_feed(void *buf, uint32_t len, long long due_ns, long long recv_ns
 		pace_log();
 }
 
+/* NDL has no pause: its video plays while it is fed (Starfish tells the screen saver guard itself, sf.c) */
+static void ndl_guard(void)
+{
+	if (!sf_mode)
+		ssguard_state(loaded && st.last_ns && mono_ns() - st.last_ns < 5000000000LL);
+}
+
 static void pace_log(void)
 {
 	if (st.n) {
@@ -1101,9 +1108,10 @@ static void sf_check(void)
 	int rc = ndl_open(&last_open, msg, sizeof(msg));
 	ndl_ahead = !rc;
 	LOG("Starfish failed after the OPEN: NDL %d %s", rc, msg);
-	if (rc)
+	if (rc) {
 		sq_drop();
-	else if (area.w > 0 && area.h > 0)
+		memset(&info, 0, sizeof(info)); /* or every AU tried the Load again, which holds this thread up */
+	} else if (area.w > 0 && area.h > 0)
 		area_changed();
 }
 
@@ -1397,6 +1405,8 @@ int main(int argc, char **argv)
 		int sw = sf_mode ? (sq_n ? 10 : sf_wait_ms()) : -1;
 		if (sw >= 0 && (to < 0 || sw < to))
 			to = sw;
+		if (to < 0 && !sf_mode && loaded)
+			to = 1000; /* ndl_guard */
 		int n = poll(p, 5, to); /* negative fds are skipped */
 		pq_run();
 		if (sf_mode) {
@@ -1405,6 +1415,7 @@ int main(int argc, char **argv)
 			sf_check();
 		}
 		linger_tick();
+		ndl_guard();
 		area_tick();
 		area_file_tick();
 		sdl_pump();
@@ -1554,7 +1565,8 @@ int main(int argc, char **argv)
 				next_due = 0;
 				smooth_reset();
 				unload();
-				load();
+				if (info.video.type) /* 0: the stream has no decoder (sf_check) */
+					load();
 				break;
 			case AVD_CLOSE:
 				LOG("CLOSE");

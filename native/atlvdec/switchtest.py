@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Bench test for what happens around a video in atlvdec's Mode B, against the stub pipelines (no TV needed): a next
 video whose sound the loaded pipeline does not take, its pause, a close and a hidden view while the Load waits for the
-audio track, HDR after SDR, and a Load that is refused after the client's OPEN was answered.
+audio track, HDR after SDR, a track that comes late or goes away without a pause, and a Load that is refused after the
+client's OPEN was answered.
 
-  python3 native/atlvdec/switchtest.py     (Linux; builds the helper with the host gcc, takes about 50 s)"""
+  python3 native/atlvdec/switchtest.py     (Linux; builds the helper with the host gcc, takes about 40 s)"""
 import glob
 import os
 import struct
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import avbtest as T
 
@@ -28,9 +30,9 @@ class Helper:
                    ATLVDEC_SDL="0", ATLVDEC_EARLY="0", SFSTUB_LOG=self.tmp + "/p.log", **env)
         self.p = subprocess.Popen([exe, self.sock], env=env, stderr=open(self.tmp + "/err", "w"))
 
-    def open(self, codec=1, flags=3, hdr=False):
+    def open(self, codec=1, flags=3, hdr=False, transfer=1):
         s = T.connect(self.sock)
-        o = struct.pack("<IIIII8B", codec, 1920, 1080, flags, 24000, 16 if hdr else 1, 9 if hdr else 1, 9 if hdr else 1, 0, hdr, hdr, 0, 0)
+        o = struct.pack("<IIIII8B", codec, 1920, 1080, flags, 24000, 16 if hdr else transfer, 9 if hdr else 1, 9 if hdr else 1, 0, hdr, hdr, 0, 0)
         T.send(s, T.AVD_OPEN, o + b"\0" * (56 - len(o)))
         assert T.result(s, 40)[0] == 0
         return s
@@ -126,11 +128,7 @@ def second_video(exe, cli, name, rate, ch):
     h.end()
 
 
-with tempfile.TemporaryDirectory() as out:
-    exe, cli = T.build(out)
-    for case in (("44.1 kHz", 44100, 2), ("mono", 48000, 1), ("no sound", 0, 0)):
-        second_video(exe, cli, *case)
-
+def sound_without_frame(exe, cli):
     # sound that goes on after a gap while no frame is there: the pipeline waits, the helper's clock must not run on
     h = Helper(exe)
     s = h.open()
@@ -147,7 +145,9 @@ with tempfile.TemporaryDirectory() as out:
     check("sound without a frame: the clock waits", len(held) >= 2 and max(held) - held[0] < .1, str(held))
     h.end()
 
-    h = Helper(exe)  # closed / hidden while the Load waits for the audio track
+
+def before_the_load(exe, cli):  # closed / hidden while the Load waits for the audio track
+    h = Helper(exe)
     s = h.open()
     T.send(s, T.AVD_AREA, struct.pack("<4i", 0, 0, 1920, 1080))
     time.sleep(.4)
@@ -162,6 +162,8 @@ with tempfile.TemporaryDirectory() as out:
     check("hidden before the Load: no hole", not h.region() and "Load {" in h.log())
     h.end()
 
+
+def same_kind(exe, cli):
     h = Helper(exe)
     s = h.open(codec=2, flags=1)
     play(s, 0, 0, 12)
@@ -171,7 +173,17 @@ with tempfile.TemporaryDirectory() as out:
     time.sleep(.5)
     check("HDR10 after SDR: its own Load", "setHdrInfo {" in h.log())
     h.end()
+    h = Helper(exe)  # SDR that says so, then SDR that says nothing
+    s = h.open(flags=1)
+    play(s, 0, 0, 12)
+    T.send(s, T.AVD_CLOSE), s.close()
+    time.sleep(.3)
+    h.open(flags=1, transfer=0)
+    check("SDR after SDR: the loaded pipeline goes on", "fresh process" not in h.log())
+    h.end()
 
+
+def refused(exe, cli):
     h = Helper(exe, SFSTUB_NO_LOAD="1")
     s = h.open()
     play(s, 0, 0, 120)
@@ -181,6 +193,19 @@ with tempfile.TemporaryDirectory() as out:
     n = int(fed[-1].split("(fed ")[1].split(",")[0]) if fed else 0
     check("Load refused after the OPEN: NDL shows it", 110 <= n <= 125, "%d AUs for 120 released frames" % n)
     h.end()
+
+
+def refused_twice(exe, cli):  # NDL refuses it too
+    h = Helper(exe, SFSTUB_NO_LOAD="1", NDLSTUB_NO_LOAD="1")
+    s = h.open()
+    play(s, 0, 0, 96)
+    time.sleep(.5)
+    n = h.log().count("NDL_DirectMediaLoad(")
+    check("refused by both: not tried again for every AU", n == 1, "%d NDL Loads" % n)
+    h.end()
+
+
+def refused_sound(exe, cli):
     h = Helper(exe, SFSTUB_NO_LOAD="pcm")
     s = h.open()
     t, r = h.track(cli, 48000)
@@ -196,5 +221,61 @@ with tempfile.TemporaryDirectory() as out:
           "%d AUs for 72 released frames, track %s, helper %s" % (n, r, h.p.poll()))
     if h.p.poll() is None:
         h.end()
+
+
+def late_track(exe, cli):
+    """a video that runs alone, then a track the pipeline takes: its sound starts at the clock"""
+    h = Helper(exe)
+    s = h.open()
+    t, r = h.track(cli, 48000)
+    play(s, 0, 0, 48, t)
+    t.cmd("S"), t.cmd("F"), t.close()
+    T.send(s, T.AVD_CLOSE), s.close()
+    time.sleep(.4)
+    s = h.open()
+    play(s, B, 0, 72)
+    t, r = h.track(cli, 48000)
+    t.cmd("W 48000 0")
+    t.cmd("P")
+    play(s, B, 72, 12)
+    p = t.position()[0] / 48
+    check("a track after the video ran alone: from its start", r == "ok" and p <= 600, "at %.0f ms after 500 ms" % p)
+    h.end()
+
+
+def closed_playing(exe, cli):
+    """tracks that go away without a pause"""
+    h = Helper(exe)
+    s = h.open()
+    t, r = h.track(cli, 48000)
+    play(s, 0, 0, 48, t)
+    t.close()  # another one 0.3 s later, in the same video: the picture must not stop for it
+    time.sleep(.3)
+    t, r = h.track(cli, 48000)
+    play(s, 0, 48, 48, t)
+    at = [int(l.split()[2]) for l in open(h.tmp + "/p.log") if l[0] == "P"]
+    gap = max(b - a for a, b in zip(at, at[1:])) / 1e6
+    check("a track replaced in mid-video: the picture goes on", r == "ok" and gap <= 150, "%.0f ms without a frame" % gap)
+    t.close()
+    T.send(s, T.AVD_CLOSE), s.close()
+    time.sleep(.4)
+    s = h.open()
+    play(s, B, 0, 48)
+    time.sleep(3)  # paused
+    play(s, B, 48, 192)
+    time.sleep(.3)
+    n = h.shown(B + 48 * FRAME_US, 2 * B)
+    check("the next video, paused: goes on", n >= 120, "%d of 192" % n)
+    h.end()
+
+
+with tempfile.TemporaryDirectory() as out:
+    exe, cli = T.build(out)
+    cases = [(second_video, "44.1 kHz", 44100, 2), (second_video, "mono", 48000, 1), (second_video, "no sound", 0, 0),
+             (sound_without_frame,), (before_the_load,), (same_kind,), (refused,), (refused_twice,), (refused_sound,),
+             (late_track,), (closed_playing,)]
+    with ThreadPoolExecutor(4) as pool:  # they mostly wait
+        for f in [pool.submit(c[0], exe, cli, *c[1:]) for c in cases]:
+            f.result()
 print("PASS" if not failed else "FAIL: " + ", ".join(failed))
 sys.exit(bool(failed))

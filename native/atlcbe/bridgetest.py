@@ -78,6 +78,8 @@ def run(port, sock):
     check("a connection closed without a request makes no call", call("two"), (['two ["two"]'], "two"))
     page(b"POST /call/cut HTTP/1.1\r\n").close()
     check("a connection closed within the headers makes no call", call("three"), (['three ["three"]'], "three"))
+    page(b'POST /call/pay HTTP/1.1\r\nContent-Length: 20\r\n\r\n["half').close()
+    check("a connection closed within the body makes no call", call("four"), (['four ["four"]'], "four"))
     print("PASS" if not fails else "FAIL (%d)" % len(fails))
     return 1 if fails else 0
 

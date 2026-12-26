@@ -483,6 +483,9 @@ static struct {
 } ast;
 static int64_t err_f_ns;
 static int err_n;
+/* a segment without a track (lone_due): its frames count from here, the last one released and its place, it runs alone */
+static int64_t lone_from_ns, lone_last_ns, lone_out;
+static int lone_ran;
 
 static struct {
 	unsigned long dues, timed, corrections, holds, resyncs, feeds, full, errors, lead;
@@ -1387,6 +1390,8 @@ static void seg_open(int load, int how)
 	seg.key_pts = seg.dec_max = seg.anchor_pts = INT64_MIN;
 	seg.open_ns = now;
 	seg.audio_free = 1;
+	lone_from_ns = lone_last_ns = 0;
+	lone_ran = 0;
 	seg.dec_hi = clk >= 2000 ? clk - 1000 : 0; /* the Load's: at 0, where the clock starts */
 	seg.dec_lo = seg.dec_hi > DEC_ROOM_US ? seg.dec_hi - DEC_ROOM_US : 0;
 	pthread_mutex_lock(&mu);
@@ -1522,13 +1527,30 @@ static int cmp64(const void *a, const void *b)
  * clock then stood still for good: sound, and a black or frozen picture. Such a video runs on the app's release times
  * alone: it starts LONE_WAIT after the first shown frame (its track may still come) and holds when they stop. */
 #define LONE_WAIT_NS 500000000LL
-static int64_t lone_from_ns, lone_last_ns, lone_out;
-static int lone_ran;
+
+/* it starts up to a second after its due times: b_due moves it onto them, at 2x. A move cut short by a pause was measured
+ * against the due times before it: its rest put every later frame behind the clock, dropped, and with no frame shown
+ * nothing was measured again. For the same reason the move starts here when the clock ran past the last released frame */
+static void lone_align(void)
+{
+	seg.guessed = 1;
+	seg.aligned = seg.late = seg.err_n = 0;
+	corr_left_us = hold_k_us > lone_out ? hold_k_us - lone_out : 0;
+	corr_fast = corr_left_us > 0;
+	corr_until_pts = corr_left_us ? INT64_MAX : INT64_MIN;
+}
 
 static void lone_due(int64_t now, int64_t due, int64_t pts)
 {
-	if (a_attached || seg.anchor_pts == INT64_MIN) {
-		lone_from_ns = lone_last_ns = 0;
+	if (seg.anchor_pts == INT64_MIN)
+		return;
+	if (due) { /* also while a track plays: it can go away without a pause, and the clock runs on */
+		int64_t out = ring_find(pts);
+		lone_out = out == INT64_MIN ? pts + shift_us : out;
+		lone_last_ns = now;
+	}
+	if (a_attached) {
+		lone_from_ns = 0;
 		lone_ran = 0;
 		return;
 	}
@@ -1536,26 +1558,29 @@ static void lone_due(int64_t now, int64_t due, int64_t pts)
 		return;
 	if (!lone_from_ns)
 		lone_from_ns = now;
-	int64_t out = ring_find(pts);
-	lone_out = out == INT64_MIN ? pts + shift_us : out;
-	lone_last_ns = now;
-	if (!playing && (lone_ran || now - lone_from_ns > LONE_WAIT_NS)) {
+	if (!lone_ran && now - lone_from_ns <= LONE_WAIT_NS)
+		return;
+	seg.audio_free = 0; /* the clock is past the segment's start: a track that comes now starts at the clock */
+	if (!playing) {
 		lone_ran = 1;
-		seg.guessed = 1; /* it starts up to a second after its due times: b_due moves it onto them, at 2x */
-		seg.aligned = seg.late = seg.err_n = 0;
-		/* a move cut short by a pause was measured against the due times before it: its rest put every later frame
-		 * behind the clock, dropped, and with no frame shown nothing was measured again */
-		corr_left_us = 0, corr_fast = 0, corr_until_pts = INT64_MIN;
+		lone_align();
 		do_play(now, "no audio track in this pipeline: the video runs alone");
 	}
 }
 
-/* the app stopped releasing frames (paused): hold before the pipeline runs past the last one, as Mode A */
+/* the app stopped releasing frames (paused): hold before the pipeline runs past the last one, as Mode A. A track that
+ * went away without a pause leaves the clock running: it is held only after LONE_GAP, as the app may be replacing the
+ * track, and the picture plays on meanwhile. */
+#define LONE_GAP_NS 1000000000LL
 static void lone_tick(int64_t now)
 {
 	int64_t fu = frame_us ? frame_us : 33367, quiet = 5 * fu * 1000 / 2 > 100000000LL ? 5 * fu * 1000 / 2 : 100000000LL;
-	if (playing && lone_ran && !a_attached && lone_last_ns && pos_out_us(now) > lone_out + fu && now - lone_last_ns > quiet)
-		do_pause(now, "the app stopped releasing frames");
+	if (!playing || a_attached || seg.anchor_pts == INT64_MIN || !lone_last_ns || pos_out_us(now) <= lone_out + fu ||
+	    now - lone_last_ns <= (lone_ran ? quiet : LONE_GAP_NS))
+		return;
+	lone_ran = 1; /* the next frame starts it again at once */
+	do_pause(now, "the app stopped releasing frames");
+	lone_align();
 }
 
 static void b_due(int64_t due, int64_t pts)
@@ -1867,10 +1892,15 @@ int sf_is_loaded(void)
 	return loaded;
 }
 
+static int hdr_kind(uint32_t transfer) /* what setHdrInfo declares with the Load: HDR10, HLG or nothing */
+{
+	return transfer == 16 || transfer == 18 ? (int)transfer : 0;
+}
+
 int sf_same_stream(const struct avd_open *o)
 {
 	return (loaded || pair_wait) && o->codec == cur.codec && o->width == cur.width && o->height == cur.height &&
-	       o->dolby_profile == cur.dolby_profile && o->transfer == cur.transfer; /* setHdrInfo goes with the Load */
+	       o->dolby_profile == cur.dolby_profile && hdr_kind(o->transfer) == hdr_kind(cur.transfer);
 }
 
 void sf_reuse(void)

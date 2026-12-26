@@ -1,0 +1,54 @@
+From 39c8a08d185a85ae1bdca356e905760295d1bdfd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 12:07:51 -0600
+Subject: [PATCH] MediaCodec: 60 fps video no longer starves the sound in
+ ExoPlayer before API 21
+
+ExoPlayer sleeps before each frame it shows on Android before 5, in a loop that ends when no frame is ready or the next is
+30 ms away. At 60 fps that took all the frames the decoder had ready, and the sound got no turn for 400 ms. A poll
+without a wait right after a frame that was shown without a time now finds none.
+---
+ src/api-impl/android/media/MediaCodec.java | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/api-impl/android/media/MediaCodec.java b/src/api-impl/android/media/MediaCodec.java
+index 708e54e..8a191a0 100644
+--- a/src/api-impl/android/media/MediaCodec.java
++++ b/src/api-impl/android/media/MediaCodec.java
+@@ -261,6 +261,10 @@ public class MediaCodec {
+ 	public int dequeueOutputBuffer(BufferInfo info, long timeoutUs) {
+ 		long deadline = timeoutUs > 0 ? System.nanoTime() + timeoutUs * 1000 : 0;
+ 		synchronized (this) {
++			boolean again = untimedFrame != 0 && System.nanoTime() - untimedFrame < 5000000;
++			untimedFrame = 0;
++			if (again && timeoutUs == 0)
++				return /*INFO_TRY_AGAIN_LATER*/ -1;
+ 			int gen = waitGeneration;
+ 			for (;;) {
+ 				int ret = dequeueOutputBufferOnce(info);
+@@ -303,7 +307,14 @@ public class MediaCodec {
+ 		return ret;
+ 	}
+ 
++	/* ExoPlayer sleeps before each frame it shows on Android before 5 and goes on as long as there is one. At 60 fps the
++	 * next is always due within its limit, so it slept through all the frames the TV's decoder had ready (400 ms) and the
++	 * sound ran out. A poll within 5 ms of a frame shown without a time finds none, which ends that loop; an app that polls once
++	 * per screen refresh gets every frame. */
++	private long untimedFrame; /* System.nanoTime() of that frame, 0: none */
++
+ 	public synchronized void releaseOutputBuffer(int index, boolean render) {
++		untimedFrame = render && yuvStride == 0 && videoDecoder() ? System.nanoTime() : 0;
+ 		native_releaseOutputBuffer(native_codec, outputBuffers[index], render, 0);
+ 		freeOutputBuffers.add(index);
+ 		notifyAll();
+@@ -348,6 +359,7 @@ public class MediaCodec {
+ 	}
+ 
+ 	public synchronized void flush() {
++		untimedFrame = 0;
+ 		waitGeneration++;
+ 		notifyAll();
+ 		native_flush(native_codec);
+-- 
+2.56.0
+

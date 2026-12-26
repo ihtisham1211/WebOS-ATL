@@ -5,7 +5,7 @@
  *   - Devices: webOS keeps /dev/bus/usb out of an app's jail and event nodes may be closed to its user. The app sends a
  *     path, root opens it and passes the descriptor back (runtime: src/api-impl-jni/device_open.c). Only game controllers
  *     (not keyboards or the remote) and, if the user turned "USB devices" on for the app (<usb> 1), USB
- *     devices that are no hubs and no drives; only to the app's own user.
+ *     devices that are no hubs, drives, keyboards or network and Bluetooth adapters; only to the app's own user.
  *   - Speed: the launcher and all it starts run at nice -5, and the CPU's and GPU's governor is "performance"; it is put back.
  * Nothing stays: it ends with the app, installs nothing and changes no file of the system. */
 #define _GNU_SOURCE
@@ -28,6 +28,9 @@
 
 #include "rootd.h"
 
+#ifndef ROOTD_SYS
+#define ROOTD_SYS "/sys/dev/char"
+#endif
 #ifndef ROOTD_CPU
 #define ROOTD_CPU "{/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor,/sys/class/devfreq/*{mali,gpu}*/governor}"
 #endif
@@ -48,18 +51,27 @@ static int is_pad(int fd)
 	return k[BTN_JOYSTICK / 8] | k[BTN_JOYSTICK / 8 + 1] | k[BTN_GAMEPAD / 8] | k[BTN_GAMEPAD / 8 + 1];
 }
 
-/* a USB device an app may have: not a hub, and not a drive (raw writes under a mounted file system would destroy it).
- * usbfs gives the descriptors as the file's content */
-static int usb_ok(int fd)
+/* drives (raw writes under a mounted file system would destroy it), hubs, wireless */
+static int class_closed(int c) { return c == 8 || c == 9 || c == 0xe0; }
+
+/* a USB device an app may have. Not the TV's own Wi-Fi and Bluetooth, which is one too (OLED83C6: 043e:311c, interfaces
+ * e0 e0 e0 ff): an app that takes it from its driver ends both. Others have only class ff: what the kernel made of
+ * them tells. Not a keyboard: all that is typed. usbfs gives the descriptors as the file's content */
+static int usb_ok(int fd, unsigned bus, unsigned dev)
 {
 	unsigned char d[4096];
+	char net[128];
+	glob_t g;
 	ssize_t n = pread(fd, d, sizeof(d), 0);
-	if (n < 18 || d[4] == 9 || d[4] == 8)
+	if (n < 18 || class_closed(d[4]))
 		return 0;
 	for (ssize_t i = 0; i + 1 < n && d[i] >= 2; i += d[i])
-		if (d[i + 1] == 4 && i + 5 < n && (d[i + 5] == 8 || d[i + 5] == 9))
+		if (d[i + 1] == 4 && i + 7 < n && (class_closed(d[i + 5]) || (d[i + 5] == 3 && d[i + 6] == 1 && d[i + 7] == 1)))
 			return 0;
-	return 1;
+	snprintf(net, sizeof(net), ROOTD_SYS "/189:%u/*:*/{net,bluetooth}", (bus - 1) * 128 + dev - 1);
+	int r = glob(net, GLOB_BRACE, NULL, &g);
+	globfree(&g);
+	return r == GLOB_NOMATCH;
 }
 
 static int open_device(const char *path)
@@ -84,7 +96,7 @@ static int open_device(const char *path)
 #else
 	int ok = 1;
 #endif
-	if (!ok || !(usb ? usb_ok(fd) : is_pad(fd))) {
+	if (!ok || !(usb ? usb_ok(fd, a, b) : is_pad(fd))) {
 		close(fd);
 		return -EACCES;
 	}

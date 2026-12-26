@@ -1,4 +1,4 @@
-/* LD_PRELOAD for padtest: EVIOCGABS on a FIFO answers as an Xbox pad (triggers at rest on Z and RZ). */
+/* LD_PRELOAD for padtest: EVIOCGABS on a FIFO answers as an Xbox pad (triggers at rest on Z and RZ); event8 has not reported yet. */
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -12,6 +12,7 @@ int ioctl(int fd, unsigned long req, ...)
 	unsigned nr = _IOC_NR(req);
 	if (_IOC_TYPE(req) == 'E' && _IOC_DIR(req) == _IOC_READ && nr >= 0x40 && nr < 0x80) {
 		char l[64], p[256] = ""; snprintf(l, sizeof l, "/proc/self/fd/%d", fd); readlink(l, p, sizeof p - 1);
+		if (strstr(p, "event8")) { *(struct input_absinfo *)arg = (struct input_absinfo){0, 0, 255, 0, 0, 0}; return 0; } /* before the first report */
 		if (strstr(p, "event4")) {
 			struct input_absinfo a = {0, -32768, 32767, 16, 128, 0};
 			if (nr - 0x40 == ABS_Z || nr - 0x40 == ABS_RZ) a = (struct input_absinfo){0, 0, 255, 0, 0, 0};

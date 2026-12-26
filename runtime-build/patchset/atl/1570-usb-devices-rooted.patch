@@ -1,4 +1,4 @@
-From ea24408ca27d7348e3e71c811933370eff00905b Mon Sep 17 00:00:00 2001
+From e99520134f81bb70a7a08cab24d41bba230b01a8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 16:30:38 -0600
 Subject: [PATCH] USB devices on a rooted TV, opened by the launcher's root
@@ -20,14 +20,14 @@ PendingIntent.send(context, code, intent) did nothing; it sends now, with the se
  .../android/content/pm/PackageManager.java    |   2 +
  .../hardware/usb/UsbConfiguration.java        |  24 +++
  .../android/hardware/usb/UsbConstants.java    |  15 ++
- .../android/hardware/usb/UsbDevice.java       |  40 +++--
+ .../android/hardware/usb/UsbDevice.java       |  48 +++--
  .../hardware/usb/UsbDeviceConnection.java     | 114 +++++++++++-
  .../android/hardware/usb/UsbEndpoint.java     |  22 +++
  .../android/hardware/usb/UsbInterface.java    |  24 +--
- .../android/hardware/usb/UsbManager.java      |  38 +++-
+ .../android/hardware/usb/UsbManager.java      |  40 ++++-
  .../android/hardware/usb/UsbRequest.java      |  79 ++++++++
  src/api-impl/meson.build                      |   4 +
- 15 files changed, 520 insertions(+), 32 deletions(-)
+ 15 files changed, 529 insertions(+), 33 deletions(-)
  create mode 100644 src/api-impl-jni/android_hardware_usb.c
  create mode 100644 src/api-impl-jni/device_open.h
  create mode 100644 src/api-impl/android/hardware/usb/UsbConfiguration.java
@@ -48,7 +48,7 @@ index 5af1edb..7ca8437 100644
                                                                    	'src/api-impl-jni/android_util_Log.c',
                                                                    	'src/api-impl-jni/android_view_Window.c',
 diff --git a/src/api-impl-jni/android_atl_AtlGamepads.c b/src/api-impl-jni/android_atl_AtlGamepads.c
-index 669f133..2a4b80c 100644
+index aece192..916525b 100644
 --- a/src/api-impl-jni/android_atl_AtlGamepads.c
 +++ b/src/api-impl-jni/android_atl_AtlGamepads.c
 @@ -7,6 +7,7 @@
@@ -346,7 +346,7 @@ index 0000000..62bd149
 +	public static final int USB_INTERFACE_SUBCLASS_BOOT = 1, USB_SUBCLASS_VENDOR_SPEC = 0xff;
 +}
 diff --git a/src/api-impl/android/hardware/usb/UsbDevice.java b/src/api-impl/android/hardware/usb/UsbDevice.java
-index ea18c20..2bd32ae 100644
+index ea18c20..ebf6b4c 100644
 --- a/src/api-impl/android/hardware/usb/UsbDevice.java
 +++ b/src/api-impl/android/hardware/usb/UsbDevice.java
 @@ -1,14 +1,16 @@
@@ -395,7 +395,7 @@ index ea18c20..2bd32ae 100644
  		}
  	}
  
-@@ -44,8 +54,18 @@ public class UsbDevice {
+@@ -44,8 +54,26 @@ public class UsbDevice {
  	public String getProductName() { return product; }
  	public String getSerialNumber() { return serial; }
  	public String getVersion() { return version; }
@@ -409,6 +409,14 @@ index ea18c20..2bd32ae 100644
 +		for (UsbConfiguration c : configurations)
 +			all.addAll(c.interfaces);
 +		return all;
++	}
++
++	/* the TV's own Wi-Fi and Bluetooth: the helper does not open it (rootd.c) */
++	boolean isWireless() {
++		for (UsbInterface i : interfaces())
++			if (i.getInterfaceClass() == 0xe0)
++				return true;
++		return deviceClass == 0xe0;
 +	}
 +
 +	public int getInterfaceCount() { return interfaces().size(); }
@@ -612,7 +620,7 @@ index cb13d98..a92cbc5 100644
 +	public UsbEndpoint getEndpoint(int index) { return endpoints.get(index); }
  }
 diff --git a/src/api-impl/android/hardware/usb/UsbManager.java b/src/api-impl/android/hardware/usb/UsbManager.java
-index e2ab455..b9442c0 100644
+index e2ab455..c22958e 100644
 --- a/src/api-impl/android/hardware/usb/UsbManager.java
 +++ b/src/api-impl/android/hardware/usb/UsbManager.java
 @@ -1,16 +1,20 @@
@@ -639,6 +647,15 @@ index e2ab455..b9442c0 100644
  public class UsbManager {
  	public static final String ACTION_USB_DEVICE_ATTACHED = "android.hardware.usb.action.USB_DEVICE_ATTACHED";
  	public static final String ACTION_USB_DEVICE_DETACHED = "android.hardware.usb.action.USB_DEVICE_DETACHED";
+@@ -31,7 +35,7 @@ public class UsbManager {
+ 				if (number(dir, "bDeviceClass", 16) == 9) /* hubs: Android leaves them out too */
+ 					continue;
+ 				UsbDevice d = new UsbDevice(dir);
+-				if (d.getVendorId() != 0)
++				if (d.getVendorId() != 0 && !d.isWireless())
+ 					list.put(d.getDeviceName(), d);
+ 			} catch (IOException e) {
+ 				/* unplugged meanwhile */
 @@ -44,17 +48,27 @@ public class UsbManager {
  		return null; /* AOSP: null when there is none */
  	}

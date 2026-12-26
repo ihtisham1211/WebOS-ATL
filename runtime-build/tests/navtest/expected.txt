@@ -332,3 +332,38 @@ NT focus GTOP
 NT ===== F long
 NT screen 15
 NT focus null
+NT ===== G layout
+NT screen 16
+NT focus null
+NT ENTRIES 0 e0
+NT OFF 0 o0
+K 116
+NT focus ENTRIES
+K 36
+NT focus null
+K 116
+K 36
+NT ENTRIES 1 e1
+NT focus ENTRIES
+K 116
+NT focus CARD
+K 36
+NT click CARD
+K 116
+NT focus BIG
+K 114
+NT big 22000002 get=22000002 user=true
+K 114
+NT big 24000003 get=24000003 user=true
+K 113
+NT big 22000002 get=22000002 user=true
+K 116
+NT focus OFF
+K 36
+NT focus null
+K 116
+K 36
+K 116
+K 36
+NT OFF 2 o2
+NT focus OFF

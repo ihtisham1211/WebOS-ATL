@@ -16,7 +16,7 @@ import java.util.Locale;
  * switches between using the pad (a game) and leaving it to the system (an app that only knows the D-pad). */
 public class MainActivity extends Activity implements InputManager.InputDeviceListener {
 	static void log(String s) { System.out.println("PT " + s); }
-	boolean game;
+	boolean game, copied, pushed;
 
 	static void describe(int id) {
 		InputDevice d = InputDevice.getDevice(id);
@@ -67,6 +67,10 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
 	}
 	public boolean onGenericMotionEvent(MotionEvent e) {
 		if (e.getSource() != InputDevice.SOURCE_JOYSTICK) return false;
+		MotionEvent c = MotionEvent.obtain(e); /* as engines do, for their own thread */
+		if (game && !copied && e.getAxisValue(MotionEvent.AXIS_LTRIGGER) == 1) { copied = true; log("copy: dev=" + c.getDeviceId() + " LT=" + c.getAxisValue(MotionEvent.AXIS_LTRIGGER)); }
+		if (game && pushed && e.getX() == 0) log("let go");
+		pushed = e.getX() == 1;
 		log(String.format(Locale.US, "axes dev=%d X=%.2f Y=%.2f Z=%.2f RZ=%.2f LT=%.2f RT=%.2f HX=%.0f HY=%.0f", e.getDeviceId(), e.getX(), e.getAxisValue(MotionEvent.AXIS_Y), e.getAxisValue(MotionEvent.AXIS_Z), e.getAxisValue(MotionEvent.AXIS_RZ),
 			e.getAxisValue(MotionEvent.AXIS_LTRIGGER) + e.getAxisValue(MotionEvent.AXIS_BRAKE), e.getAxisValue(MotionEvent.AXIS_RTRIGGER) + e.getAxisValue(MotionEvent.AXIS_GAS), e.getAxisValue(MotionEvent.AXIS_HAT_X), e.getAxisValue(MotionEvent.AXIS_HAT_Y)));
 		return game;

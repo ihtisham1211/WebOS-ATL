@@ -1201,7 +1201,7 @@ void* bridge_thread(void* arg) {
       if ((hdr_end && len >= want) || (len >= cap - 1 && cap >= (16u << 20)))
         break;
     }
-    if (!hdr_end) {  // closed without a request (a browser's spare connection): req still holds the last call
+    if (!hdr_end || len < want) {  // closed without a whole request (a browser's spare connection has none): no call
       close(c);
       continue;
     }

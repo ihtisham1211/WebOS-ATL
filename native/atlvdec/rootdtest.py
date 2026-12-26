@@ -35,8 +35,9 @@ def ask(sock, path, uid=UID):
     return os.read(r, 99).decode()
 
 
-def usb(cls, *interfaces):
-    return bytes([18, 1, 0, 2, cls, 0, 0, 64, 1, 2, 3, 4, 0, 0, 0, 0, 0, 1, 9, 2, 32, 0, 1, 1, 0, 128, 50]) + b"".join(bytes([9, 4, i, 0, 0, c, 0, 0, 0]) for i, c in enumerate(interfaces))
+def usb(cls, *interfaces):  # an interface: its class, or (class, subclass, protocol)
+    interfaces = [c if isinstance(c, tuple) else (c, 0, 0) for c in interfaces]
+    return bytes([18, 1, 0, 2, cls, 0, 0, 64, 1, 2, 3, 4, 0, 0, 0, 0, 0, 1, 9, 2, 32, 0, 1, 1, 0, 128, 50]) + b"".join(bytes([9, 4, i, 0, 0, *c, 0]) for i, c in enumerate(interfaces))
 
 
 with tempfile.TemporaryDirectory() as d:
@@ -48,7 +49,7 @@ with tempfile.TemporaryDirectory() as d:
         'char l[40], p[99] = ""; snprintf(l, 40, "/proc/self/fd/%%d", fd); if (readlink(l, p, 98) < 0) return -1;\n'
         'if (strstr(p, "event252")) memset(k, 255, 0x2ff / 8); else if (strstr(p, "event250")) k[0x130 / 8] = 1; else k[30 / 8] = 64; return 0; }\n'
         'int main(int c, char **v) { return rootd_main(c, v); }\n' % HERE)
-    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
+    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
     open(gov, "w").write("ondemand")  # a file is not cut by a shorter write as sysfs is: compared by its start
     bus = "/dev/bus/usb/250"
     os.makedirs(bus)
@@ -58,10 +59,13 @@ with tempfile.TemporaryDirectory() as d:
         for f in pads:
             open(f, "x").write("pad")
             os.chmod(f, 0o600)
-        for n, b in ((1, usb(0, 14, 1)), (2, usb(0, 8)), (3, usb(9, 9)), (4, usb(0, 255, 8)), (5, b"short")):
+        for n, b in ((1, usb(0, 14, 1)), (2, usb(0, 8)), (3, usb(9, 9)), (4, usb(0, 255, 8)), (5, b"short"),
+                     (7, usb(0xef, 0xe0, 0xe0, 0xe0, 255)), (8, usb(0, 255)), (9, usb(0, (3, 1, 1))), (10, usb(0, 255)), (11, usb(0, (3, 1, 2)))):
             open(bus + "/%03d" % n, "wb").write(b)
             os.chmod(bus + "/%03d" % n, 0o600)
         os.symlink("/etc/shadow", bus + "/006")
+        for n, sub in ((8, "net/wlan0"), (10, "bluetooth/hci0"), (1, "video4linux/video0")):  # what the kernel made of them
+            os.makedirs(d + "/sys/189:%d/1-1:1.0/%s" % (249 * 128 + n - 1, sub))
         app = subprocess.Popen(["sleep", "60"], preexec_fn=lambda: os.setuid(UID))
         time.sleep(.2)
         sock = d + "/s"
@@ -79,8 +83,10 @@ with tempfile.TemporaryDirectory() as d:
         check("game controller", ask(sock, "/dev/input/event250") == "0 fd 7061", ask(sock, "/dev/input/event250"))
         check("keyboard: refused", ask(sock, "/dev/input/event251") == "-13", ask(sock, "/dev/input/event251"))
         check("the TV's remote: refused", ask(sock, "/dev/input/event252") == "-13", ask(sock, "/dev/input/event252"))
-        for name, path in (("drive", "/002"), ("hub", "/003"), ("a drive in a composite device", "/004"), ("no descriptors", "/005")):
+        for name, path in (("drive", "/002"), ("hub", "/003"), ("a drive in a composite device", "/004"), ("no descriptors", "/005"),
+                           ("the TV's Wi-Fi and Bluetooth (OLED83C6)", "/007"), ("Wi-Fi of class ff", "/008"), ("a keyboard", "/009"), ("Bluetooth of class ff", "/010")):
             check(name + ": refused", ask(sock, bus + path) == "-13", ask(sock, bus + path))
+        check("mouse", ask(sock, bus + "/011") == "0 fd 1201", ask(sock, bus + "/011"))
         check("link: refused", ask(sock, bus + "/006") == "-40", ask(sock, bus + "/006"))
         for path in ("/etc/shadow", "/dev/bus/usb/250/001/../../../../../etc/shadow", "/dev/bus/usb/250/1", " /dev/input/event1", "/dev/input/event1x", "/dev/input/mouse0", "/dev/mem", "x" * 63):
             check("path %.45s: refused" % path, ask(sock, path) == "-13", ask(sock, path))

@@ -11,7 +11,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 
-/** navtest: one screen per digit key (KEYCODE_0..9, then A..F). Prints "NT focus X" when the focus changes, "NT click X", so
+/** navtest: one screen per digit key (KEYCODE_0..9, then A..G). Prints "NT focus X" when the focus changes, "NT click X", so
  * navrun.sh can compare the path of the D-pad focus with Android's. */
 public class MainActivity extends Activity {
 	static void log(String s) { System.out.println("NT " + s); }
@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
 
 	public boolean onKeyDown(int code, KeyEvent e) {
 		if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) { screen(code - KeyEvent.KEYCODE_0); return true; }
-		if (code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_F) { screen(code - KeyEvent.KEYCODE_A + 10); return true; }
+		if (code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_G) { screen(code - KeyEvent.KEYCODE_A + 10); return true; }
 		return super.onKeyDown(code, e);
 	}
 
@@ -173,6 +173,18 @@ public class MainActivity extends Activity {
 			}
 			case 15: { // long click
 				Button x = b("LONG"); x.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { log("long LONG"); return true; } }); add(x); add(b("L2"));
+				break;
+			}
+			case 16: { // widgets of a layout: android:entries, a card with stars, a long bar whose listener sets it, a disabled choice
+				getLayoutInflater().inflate(R.layout.widgets, root);
+				AdapterView.OnItemSelectedListener sel = new AdapterView.OnItemSelectedListener() { public void onItemSelected(AdapterView<?> a, View v, int p, long id) { log(name(a) + " " + p + " " + a.getSelectedItem()); } public void onNothingSelected(AdapterView<?> a) {} };
+				Spinner e = (Spinner)findViewById(R.id.entries), o = (Spinner)findViewById(R.id.off); e.setTag("ENTRIES"); o.setTag("OFF");
+				e.setOnItemSelectedListener(sel); o.setOnItemSelectedListener(sel);
+				o.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, new String[] {"o0", "o1", "o2"}) { public boolean areAllItemsEnabled() { return false; } public boolean isEnabled(int i) { return i != 1; } });
+				View card = findViewById(R.id.card); card.setTag("CARD"); findViewById(R.id.stars).setTag("STARS");
+				card.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { log("click CARD"); } });
+				SeekBar big = (SeekBar)findViewById(R.id.big); big.setTag("BIG"); big.setMax(40000020); big.setProgress(20000001);
+				big.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() { int depth; public void onProgressChanged(SeekBar x, int v, boolean u) { log("big " + v + " get=" + x.getProgress() + " user=" + u); if (++depth < 5) x.setProgress(v); depth--; } public void onStartTrackingTouch(SeekBar x) {} public void onStopTrackingTouch(SeekBar x) {} });
 				break;
 			}
 		}

@@ -1,4 +1,4 @@
-From f47caec05c0648eca44cbe71c7258fb85c625e0e Mon Sep 17 00:00:00 2001
+From ef5626f98d3dd2987a1f966e684387c9567a0e6e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 12:51:09 -0600
 Subject: [PATCH] Game controllers
@@ -7,24 +7,24 @@ Controllers connected to the TV did nothing in apps: InputDevice knew only the r
 AtlGamepads finds them in /sys/class/input and reads /dev/input: buttons, sticks, triggers and the D-pad arrive as on
 Android (own device ids, KEYCODE_BUTTON_*, AXIS_* in onGenericMotionEvent and in the NDK's AInputEvent), several at a
 time, plugged in or out while the app runs, with rumble. What an app does not handle moves the focus as Generic.kcm
-says: stick and D-pad are the arrows, A is OK, B is back. A TV that does not let the app open the event nodes behaves
-as before, with one line in the log. ATL_GAMEPAD=0 turns it off.
+says: stick and D-pad are the arrows, A is OK, B is back; not in a NativeActivity, which cannot say what it handled. A TV
+that does not let the app open the event nodes behaves as before, with one line in the log. ATL_GAMEPAD=0 turns it off.
 ---
  meson.build                                   |   1 +
- src/api-impl-jni/android_atl_AtlGamepads.c    |  78 +++
- src/api-impl-jni/app/android_app_Activity.c   | 118 +++++
+ src/api-impl-jni/android_atl_AtlGamepads.c    |  72 +++
+ src/api-impl-jni/app/android_app_Activity.c   | 133 +++++
  src/api-impl/android/app/Activity.java        |  10 +-
  src/api-impl/android/atl/ATLTv.java           |   2 +
- src/api-impl/android/atl/AtlGamepads.java     | 502 ++++++++++++++++++
+ src/api-impl/android/atl/AtlGamepads.java     | 535 ++++++++++++++++++
  src/api-impl/android/atl/DpadFocus.java       |  20 +-
  .../android/hardware/input/InputManager.java  |   5 +
  src/api-impl/android/os/Vibrator.java         |   8 +-
  src/api-impl/android/view/InputDevice.java    |  22 +-
  src/api-impl/android/view/InputEvent.java     |   2 +-
- src/api-impl/android/view/MotionEvent.java    |  25 +-
+ src/api-impl/android/view/MotionEvent.java    |  27 +-
  src/api-impl/meson.build                      |   1 +
- src/libandroid/input.c                        |  55 +-
- 14 files changed, 837 insertions(+), 12 deletions(-)
+ src/libandroid/input.c                        |  56 +-
+ 14 files changed, 882 insertions(+), 12 deletions(-)
  create mode 100644 src/api-impl-jni/android_atl_AtlGamepads.c
  create mode 100644 src/api-impl/android/atl/AtlGamepads.java
 
@@ -42,10 +42,10 @@ index 9452ce7..5af1edb 100644
                                                                    	'src/api-impl-jni/android_view_Window.c',
 diff --git a/src/api-impl-jni/android_atl_AtlGamepads.c b/src/api-impl-jni/android_atl_AtlGamepads.c
 new file mode 100644
-index 0000000..669f133
+index 0000000..aece192
 --- /dev/null
 +++ b/src/api-impl-jni/android_atl_AtlGamepads.c
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,72 @@
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <string.h>
@@ -102,38 +102,32 @@ index 0000000..669f133
 +	close(fd);
 +}
 +
-+/* 0 ms: stop. Main thread or any other; the kernel serializes the effect slots of one fd. */
-+JNIEXPORT void JNICALL Java_android_atl_AtlGamepads_nativeRumble(JNIEnv *env, jclass this, jint fd, jint millis)
++/* effect: the one this controller has, or -1; the one it has now is returned. 0 ms: stop. */
++JNIEXPORT jint JNICALL Java_android_atl_AtlGamepads_nativeRumble(JNIEnv *env, jclass this, jint fd, jint millis, jint effect)
 +{
-+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-+	static struct { int fd, id; } last = {-1, -1};
-+	pthread_mutex_lock(&lock);
-+	if (last.fd == fd && last.id >= 0)
-+		ioctl(fd, EVIOCRMFF, last.id); /* also stops it */
-+	last.fd = fd;
-+	last.id = -1;
-+	if (millis > 0) {
-+		struct ff_effect effect = {.type = FF_RUMBLE, .id = -1, .replay.length = millis};
-+		effect.u.rumble.strong_magnitude = effect.u.rumble.weak_magnitude = 0xc000;
-+		if (ioctl(fd, EVIOCSFF, &effect) == 0) {
-+			struct input_event play = {.type = EV_FF, .code = effect.id, .value = 1};
-+			last.id = effect.id;
-+			if (write(fd, &play, sizeof play) < 0)
-+				fprintf(stderr, "AtlGamepads: rumble: %s\n", strerror(errno));
-+		}
-+	}
-+	pthread_mutex_unlock(&lock);
++	if (effect >= 0)
++		ioctl(fd, EVIOCRMFF, effect); /* also stops it */
++	if (millis <= 0)
++		return -1;
++	struct ff_effect e = {.type = FF_RUMBLE, .id = -1, .replay.length = millis};
++	e.u.rumble.strong_magnitude = e.u.rumble.weak_magnitude = 0xc000;
++	if (ioctl(fd, EVIOCSFF, &e) < 0)
++		return -1;
++	struct input_event play = {.type = EV_FF, .code = e.id, .value = 1};
++	if (write(fd, &play, sizeof play) < 0)
++		fprintf(stderr, "AtlGamepads: rumble: %s\n", strerror(errno));
++	return e.id;
 +}
 diff --git a/src/api-impl-jni/app/android_app_Activity.c b/src/api-impl-jni/app/android_app_Activity.c
-index 43ef7db..1405a38 100644
+index 43ef7db..3d17d25 100644
 --- a/src/api-impl-jni/app/android_app_Activity.c
 +++ b/src/api-impl-jni/app/android_app_Activity.c
-@@ -1088,6 +1088,121 @@ static gboolean activity_key(GtkEventControllerKey *c, guint keyval, guint keyco
+@@ -1088,6 +1088,136 @@ static gboolean activity_key(GtkEventControllerKey *c, guint keyval, guint keyco
  	return ret;
  }
  
 +/* ---- android.atl.AtlGamepads: keys and sticks of a game controller, read from /dev/input ---- */
-+void atl_input_queue_gamepad(int type, int action, int key_code, int device, int source, const float *axes, int count); /* libandroid/input.c */
++gboolean atl_input_queue_gamepad(int type, int action, int key_code, int device, int source, const float *axes, int count); /* libandroid/input.c */
 +
 +/* The window's surface that has the keys. GTK's is-active is no use here: xdgshim always answers "activated". */
 +static GdkSurface *key_surface;
@@ -169,6 +163,18 @@ index 43ef7db..1405a38 100644
 +	return (*env)->NewLocalRef(env, target ? target : activity_current);
 +}
 +
++/* a NativeActivity with nothing over it got the event in its input queue. It cannot tell us that it did not use it
++ * (AInputQueue_finishEvent), so there is no fallback: B was BACK as well and closed the game. */
++static gboolean gamepad_native(JNIEnv *env, jobject target, gboolean queued)
++{
++	if (!queued || !(*env)->IsSameObject(env, target, activity_current))
++		return FALSE;
++	jclass cls = (*env)->FindClass(env, "android/app/NativeActivity");
++	gboolean native = (*env)->IsInstanceOf(env, target, cls);
++	(*env)->DeleteLocalRef(env, cls);
++	return native;
++}
++
 +/* The remote's arrows and OK go on to GTK when no Android view took them: the item list of an AlertDialog and a
 + * PopupMenu are GTK's. The same for a controller. */
 +static gboolean gamepad_gtk_key(GtkWidget *focus, int code, int action)
@@ -194,8 +200,7 @@ index 43ef7db..1405a38 100644
 +{
 +	if (!activity_current)
 +		return JNI_FALSE;
-+	if (device)
-+		atl_input_queue_gamepad(1 /* AINPUT_EVENT_TYPE_KEY */, action, code, device, source, NULL, 0);
++	gboolean queued = device && atl_input_queue_gamepad(1 /* AINPUT_EVENT_TYPE_KEY */, action, code, device, source, NULL, 0);
 +	GtkWidget *gtk_focus = gtk_root_get_focus(GTK_ROOT(window));
 +	if (gtk_focus && gtk_widget_get_ancestor(gtk_focus, GTK_TYPE_POPOVER)) /* an open menu has the keys */
 +		return gamepad_gtk_key(gtk_focus, code, action);
@@ -214,6 +219,8 @@ index 43ef7db..1405a38 100644
 +		ret = JNI_FALSE;
 +	}
 +	if (!ret)
++		ret = gamepad_native(env, target, queued);
++	if (!ret)
 +		ret = atl_dpad_unhandled(env, target, key_event);
 +	(*env)->SetStaticBooleanField(env, focus, direct, JNI_FALSE);
 +	if (!ret && atl_inline_dialog_top())
@@ -229,7 +236,7 @@ index 43ef7db..1405a38 100644
 +		return JNI_FALSE;
 +	jfloat v[48];
 +	(*env)->GetFloatArrayRegion(env, axes, 0, G_N_ELEMENTS(v), v);
-+	atl_input_queue_gamepad(2 /* AINPUT_EVENT_TYPE_MOTION */, 2 /* MOVE */, 0, device, 0x01000010 /* SOURCE_JOYSTICK */, v, G_N_ELEMENTS(v));
++	gboolean queued = atl_input_queue_gamepad(2 /* AINPUT_EVENT_TYPE_MOTION */, 2 /* MOVE */, 0, device, 0x01000010 /* SOURCE_JOYSTICK */, v, G_N_ELEMENTS(v));
 +	gboolean in_key_window = FALSE;
 +	jobject target = gamepad_target(env, &in_key_window);
 +	jmethodID m = (*env)->GetMethodID(env, _CLASS(target), "dispatchGenericMotionEvent", "(Landroid/view/MotionEvent;)Z");
@@ -243,6 +250,8 @@ index 43ef7db..1405a38 100644
 +			(*env)->ExceptionClear(env);
 +		ret = JNI_FALSE;
 +	}
++	if (!ret)
++		ret = gamepad_native(env, target, queued);
 +	(*env)->DeleteLocalRef(env, target);
 +	return ret;
 +}
@@ -250,7 +259,7 @@ index 43ef7db..1405a38 100644
  /* capture-phase handler on the chooser widget
   * itself (see the attach site in nativeFileChooser). */
  static gboolean filechooser_capture_key_pressed(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer d)
-@@ -1338,6 +1453,9 @@ void activity_install_key_controller(GtkWindow *w)
+@@ -1338,6 +1468,9 @@ void activity_install_key_controller(GtkWindow *w)
  	g_signal_connect(scroll, "scroll", G_CALLBACK(window_scroll), NULL);
  	gtk_widget_add_controller(GTK_WIDGET(w), scroll);
  	g_signal_connect(w, "notify::is-active", G_CALLBACK(atl_key_active), NULL);
@@ -303,10 +312,10 @@ index d7b8634..3195f82 100644
  			case "android.hardware.type.television":
 diff --git a/src/api-impl/android/atl/AtlGamepads.java b/src/api-impl/android/atl/AtlGamepads.java
 new file mode 100644
-index 0000000..f01b264
+index 0000000..f77c8c5
 --- /dev/null
 +++ b/src/api-impl/android/atl/AtlGamepads.java
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,535 @@
 +package android.atl;
 +
 +import android.app.Activity;
@@ -323,7 +332,6 @@ index 0000000..f01b264
 +import java.io.FileReader;
 +import java.io.IOException;
 +import java.util.ArrayList;
-+import java.util.Arrays;
 +import java.util.HashMap;
 +import java.util.HashSet;
 +import java.util.List;
@@ -344,7 +352,9 @@ index 0000000..f01b264
 +
 +	private static final Handler main = new Handler(Looper.getMainLooper());
 +	private static final HashMap<String, Pad> pads = new HashMap<>(); /* by event node name; guarded by itself */
-+	private static final HashSet<String> ignored = new HashSet<>(); /* nodes that are no controller or cannot be opened; scan thread only */
++	/* scan thread only. Nodes that are no controller, with their place in /sys/devices: another device can get the same number */
++	private static final HashMap<String, String> ignored = new HashMap<>();
++	private static final HashSet<String> refused = new HashSet<>(); /* the places of controllers that could not be opened: logged */
 +	private static final HashMap<InputManager.InputDeviceListener, Handler> listeners = new HashMap<>();
 +	private static int nextId = 2;
 +	private static boolean started;
@@ -376,9 +386,11 @@ index 0000000..f01b264
 +		String[] names = new File(SYSFS).list();
 +		if (names == null)
 +			return;
-+		ignored.retainAll(Arrays.asList(names)); /* the number can come back as another device */
 +		for (String n : names) {
-+			if (!n.startsWith("event") || ignored.contains(n))
++			if (!n.startsWith("event"))
++				continue;
++			String place = place(n);
++			if (place.equals(ignored.get(n)))
 +				continue;
 +			synchronized (pads) {
 +				if (pads.containsKey(n))
@@ -391,7 +403,12 @@ index 0000000..f01b264
 +				Log.w(TAG, n + ": " + e);
 +			}
 +			if (p == null) {
-+				ignored.add(n);
++				ignored.put(n, place);
++				continue;
++			}
++			if (p.fd < 0) { /* tried again at the next scan: a new node is root's until udev has given it its rights */
++				if (refused.add(place))
++					Log.w(TAG, "controller \"" + p.name + "\" (" + n + ") cannot be opened (errno " + -p.fd + "): this TV does not give apps its events");
 +				continue;
 +			}
 +			synchronized (pads) {
@@ -403,6 +420,14 @@ index 0000000..f01b264
 +			p.startReading();
 +			if (notify)
 +				tell(p.id, true);
++		}
++	}
++
++	private static String place(String node) {
++		try {
++			return new File(SYSFS, node).getCanonicalPath();
++		} catch (IOException e) {
++			return node;
 +		}
 +	}
 +
@@ -461,7 +486,7 @@ index 0000000..f01b264
 +	/* ---- one controller ---- */
 +
 +	private static final class Pad extends InputDevice {
-+		int id, vendor, product, fd;
++		int id, vendor, product, fd, effect = -1; /* fd: -errno when it cannot be opened; effect: the rumble the kernel holds */
 +		String node, name, unique;
 +		boolean rumble, dpadKeys;
 +		final HashSet<Integer> keyCodes = new HashSet<>();
@@ -472,25 +497,26 @@ index 0000000..f01b264
 +		final HashMap<Integer, Long> held = new HashMap<>(); /* key code -> down time */
 +		final HashSet<Integer> fellBack = new HashSet<>(); /* held keys whose fallback key is down */
 +		int stickX, stickY; /* the arrow keys the stick or hat holds down: KEYCODE_DPAD_*, or 0 */
-+		boolean motionPosted;
++		boolean motionPosted, pushed; /* pushed: the app's last sample was not all zero */
 +
 +		static Pad open(String node) {
 +			String dir = SYSFS + "/" + node + "/device/";
 +			long[] key = bits(line(dir + "capabilities/key")), abs = bits(line(dir + "capabilities/abs"));
 +			if (!bit(key, 0x130) && !(bit(key, 0x120) && bit(abs, 0) && bit(abs, 1))) /* BTN_GAMEPAD, or BTN_JOYSTICK with a stick */
 +				return null;
-+			if (bit(key, 30)) /* KEY_A too: a keyboard, or one of LG's own nodes (the remote "LGE RCU"), which claim every key there is */
++			if (bit(key, 30)) { /* KEY_A too: a keyboard, or one of LG's own nodes (the remote "LGE RCU"), which claim every key there is */
++				if (bit(abs, 0) && bit(abs, 1))
++					Log.i(TAG, "\"" + line(dir + "name") + "\" (" + node + ") has a controller's buttons and a keyboard's keys: not taken for a controller");
 +				return null;
++			}
 +			int[] info = new int[ABS_COUNT * 5];
 +			int fd = nativeOpen(DEV + "/" + node, info);
 +			Pad p = new Pad();
 +			p.node = node;
 +			p.name = line(dir + "name");
-+			if (fd < 0) {
-+				Log.w(TAG, "controller \"" + p.name + "\" (" + node + ") cannot be opened (errno " + -fd + "): this TV does not give apps its events");
-+				return null;
-+			}
 +			p.fd = fd;
++			if (fd < 0)
++				return p;
 +			p.unique = line(dir + "uniq");
 +			p.vendor = hex(line(dir + "id/vendor"));
 +			p.product = hex(line(dir + "id/product"));
@@ -500,9 +526,11 @@ index 0000000..f01b264
 +					p.keyCodes.add(p.keyCode(c));
 +			p.dpadKeys = bit(key, 0x220);
 +			/* Android has a layout file for each model. What they tell apart is which pair is the triggers: a trigger rests
-+			 * at the end of its range, a stick in the middle. */
-+			boolean zTrigger = bit(abs, 2) && bit(abs, 5) && atEnd(info, 2) && atEnd(info, 5);
-+			boolean rTrigger = !zTrigger && bit(abs, 3) && bit(abs, 4) && atEnd(info, 3) && atEnd(info, 4);
++			 * at the end of its range, a stick in the middle. The kernel says 0 for all until the controller's first
++			 * report; X and Y are at their minimum then, and Z and RZ are the triggers if the right stick can be RX and RY. */
++			boolean silent = info[0] == info[1] && info[5] == info[6];
++			boolean zTrigger = bit(abs, 2) && bit(abs, 5) && atEnd(info, 2) && atEnd(info, 5) && (!silent || bit(abs, 3) && bit(abs, 4));
++			boolean rTrigger = !zTrigger && !silent && bit(abs, 3) && bit(abs, 4) && atEnd(info, 3) && atEnd(info, 4);
 +			int[] map = {MotionEvent.AXIS_X, MotionEvent.AXIS_Y,
 +				zTrigger ? MotionEvent.AXIS_LTRIGGER : MotionEvent.AXIS_Z,
 +				zTrigger ? MotionEvent.AXIS_Z : rTrigger ? MotionEvent.AXIS_LTRIGGER : MotionEvent.AXIS_RX,
@@ -580,12 +608,23 @@ index 0000000..f01b264
 +						pads.remove(node);
 +					}
 +					Log.i(TAG, "controller " + id + " removed");
-+					main.post(new Runnable() { public void run() { release(); nativeClose(fd); fd = -1; } });
++					main.post(new Runnable() { public void run() { release(); closeNode(); } });
 +					tell(id, false);
 +				}
 +			};
 +			t.setDaemon(true);
 +			t.start();
++		}
++
++		/* with the lock of rumble(), or that would write to whatever gets the number next */
++		synchronized void closeNode() {
++			nativeClose(fd);
++			fd = -1;
++		}
++
++		synchronized void rumble(int millis) {
++			if (rumble && fd >= 0)
++				effect = nativeRumble(fd, millis, effect);
 +		}
 +
 +		/* ---- main thread: to the app ---- */
@@ -634,9 +673,13 @@ index 0000000..f01b264
 +				motionPosted = false;
 +			}
 +			float[] v = new float[48];
-+			for (Axis a : axes)
-+				v[a.getAxis()] = a.value();
-+			boolean handled = !nativeActive() || nativeMotion(MotionEvent.atlJoystick(id, v), v, id);
++			boolean active = nativeActive(), was = pushed, handled = true;
++			pushed = false;
++			if (active)
++				for (Axis a : axes)
++					pushed |= (v[a.getAxis()] = a.value()) != 0;
++			if (active || was) /* another app or the TV's menu came in front: all is let go, or a game runs on in that direction */
++				handled = nativeMotion(MotionEvent.atlJoystick(id, v), v, id) || !active;
 +			/* AOSP SyntheticJoystickHandler: a stick the app does not use is arrow keys, held keys repeat */
 +			float x = v[MotionEvent.AXIS_HAT_X] != 0 ? v[MotionEvent.AXIS_HAT_X] : v[MotionEvent.AXIS_X];
 +			float y = v[MotionEvent.AXIS_HAT_Y] != 0 ? v[MotionEvent.AXIS_HAT_Y] : v[MotionEvent.AXIS_Y];
@@ -754,8 +797,7 @@ index 0000000..f01b264
 +		Rumble(Pad p) { super(-1); pad = p; }
 +		public boolean hasVibrator() { return pad.rumble; }
 +		public void vibrate(long millis) {
-+			if (pad.rumble && pad.fd >= 0)
-+				nativeRumble(pad.fd, (int)Math.max(0, Math.min(millis, 0x7fff)));
++			pad.rumble((int)Math.max(0, Math.min(millis, 0x7fff)));
 +		}
 +		public void cancel() {
 +			super.cancel();
@@ -802,7 +844,7 @@ index 0000000..f01b264
 +	private static native int nativeOpen(String path, int[] info);
 +	private static native boolean nativeRead(int fd, int[] event);
 +	private static native void nativeClose(int fd);
-+	private static native void nativeRumble(int fd, int millis);
++	private static native int nativeRumble(int fd, int millis, int effect);
 +	/* android_app_Activity.c: whether the app's window has the keys; a key or stick event to the popup, dialog or activity
 +	 * on top (and, with a device id, to a NativeActivity's input queue). True: used. */
 +	private static native boolean nativeActive();
@@ -810,7 +852,7 @@ index 0000000..f01b264
 +	private static native boolean nativeMotion(MotionEvent event, float[] axes, int device);
 +}
 diff --git a/src/api-impl/android/atl/DpadFocus.java b/src/api-impl/android/atl/DpadFocus.java
-index 1778e9a..ac602a7 100644
+index 4d68997..ba65117 100644
 --- a/src/api-impl/android/atl/DpadFocus.java
 +++ b/src/api-impl/android/atl/DpadFocus.java
 @@ -440,6 +440,22 @@ public final class DpadFocus {
@@ -836,7 +878,7 @@ index 1778e9a..ac602a7 100644
  	/* native: a key for a focusable WindowManager window (Compose Popup): the D-pad focused view in it first, as
  	 * Dialog.dispatchKeyEvent does, then the window's root view (PopupLayout: BACK dismisses) */
  	public static boolean dispatchInWindow(View root, KeyEvent e) {
-@@ -477,7 +493,7 @@ public final class DpadFocus {
+@@ -476,7 +492,7 @@ public final class DpadFocus {
  		if (DEBUG && e.getAction() == KeyEvent.ACTION_DOWN)
  			Log.i(TAG, "activity key " + e.getKeyCode() + " current " + current);
  		View v = current;
@@ -845,7 +887,7 @@ index 1778e9a..ac602a7 100644
  				!(isConfirm(e.getKeyCode()) && gtkButtonClicked(v) && (v.atlHasOnClickListener() || v.isLongClickable()))))
  			return false; /* a GTK-focused view had the key already through its own controller */
  		try {
-@@ -553,7 +569,7 @@ public final class DpadFocus {
+@@ -552,7 +568,7 @@ public final class DpadFocus {
  	 * on the press. A second click on the key-up made every OK click such a button twice: a player's play/pause paused
  	 * and played again at once (oktest: 2 clicks per OK). CompoundButton has a widget of its own. */
  	private static boolean gtkButtonClicked(View v) {
@@ -954,7 +996,7 @@ index cd8b0eb..e3f9547 100644
  
  	/**
 diff --git a/src/api-impl/android/view/MotionEvent.java b/src/api-impl/android/view/MotionEvent.java
-index 24c7ee2..1110576 100644
+index 24c7ee2..1600026 100644
 --- a/src/api-impl/android/view/MotionEvent.java
 +++ b/src/api-impl/android/view/MotionEvent.java
 @@ -1381,6 +1381,27 @@ public final class MotionEvent extends InputEvent {
@@ -985,7 +1027,16 @@ index 24c7ee2..1110576 100644
  	private MotionEvent() {
  	}
  
-@@ -1734,7 +1755,7 @@ public final class MotionEvent extends InputEvent {
+@@ -1669,6 +1690,8 @@ public final class MotionEvent extends InputEvent {
+ 		ev.ids = other.ids.clone();
+ 		ev.coords = other.coords.clone();
+ 		ev.eventTime = other.eventTime;
++		ev.deviceId = other.deviceId;
++		ev.axes = other.axes;
+ 
+ 		return ev;
+ 	}
+@@ -1734,7 +1757,7 @@ public final class MotionEvent extends InputEvent {
  	 */
  	@Override
  	public final int getDeviceId() {
@@ -994,7 +1045,7 @@ index 24c7ee2..1110576 100644
  			  //return nativeGetDeviceId(mNativePtr);
  	}
  
-@@ -2209,6 +2230,8 @@ public final class MotionEvent extends InputEvent {
+@@ -2209,6 +2232,8 @@ public final class MotionEvent extends InputEvent {
  	public final float getAxisValue(int axis, int pointerIndex) {
  		// Native GameActivity reads the axes rather than getX/getY.
  		// ATL stores current samples in Java, with no native event behind them.
@@ -1016,7 +1067,7 @@ index 9104e4f..51c63da 100644
  	'android/atl/GskCanvas.java',
  	'android/atl/SkiaCanvas.java',
 diff --git a/src/libandroid/input.c b/src/libandroid/input.c
-index 08b4812..83078df 100644
+index 08b4812..8a2e85a 100644
 --- a/src/libandroid/input.c
 +++ b/src/libandroid/input.c
 @@ -80,6 +80,9 @@ struct AInputEvent {
@@ -1098,17 +1149,17 @@ index 08b4812..83078df 100644
  
  	// TODO: this doesn't work for multitouch
  	switch (gdk_event_get_event_type(event)) {
-@@ -349,6 +377,23 @@ struct input_queue {
+@@ -349,6 +377,24 @@ struct input_queue {
  	GtkEventController *controller;
  };
  
 +static int queue_write_fd = -1;
 +
-+/* android.atl.AtlGamepads (android_app_Activity.c): a controller's button or sticks for a NativeActivity */
-+void atl_input_queue_gamepad(int type, int action, int key_code, int device, int source, const float *axes, int count)
++/* android.atl.AtlGamepads (android_app_Activity.c): a controller's button or sticks for a NativeActivity. FALSE: no app reads the queue */
++gboolean atl_input_queue_gamepad(int type, int action, int key_code, int device, int source, const float *axes, int count)
 +{
 +	if (queue_write_fd < 0)
-+		return;
++		return FALSE;
 +	struct AInputEvent e = {.type = type, .action = action, .key_code = key_code, .device_id = device, .source = source};
 +	for (int i = 0; i < count && i < (int)(sizeof e.axes / sizeof *e.axes); i++)
 +		e.axes[i] = axes[i];
@@ -1117,12 +1168,13 @@ index 08b4812..83078df 100644
 +		e.y = axes[1];
 +	}
 +	write(queue_write_fd, &e, sizeof e);
++	return TRUE;
 +}
 +
  void AInputQueue_attachLooper(struct input_queue *queue, struct ALooper *looper, int ident, Looper_callbackFunc callback, void *data)
  {
  	struct android_poll_source *poll_source = (struct android_poll_source *)data;
-@@ -361,6 +406,8 @@ void AInputQueue_attachLooper(struct input_queue *queue, struct ALooper *looper,
+@@ -361,6 +407,8 @@ void AInputQueue_attachLooper(struct input_queue *queue, struct ALooper *looper,
  		return;
  	}
  	fcntl(input_queue_pipe[0], F_SETFL, O_NONBLOCK);

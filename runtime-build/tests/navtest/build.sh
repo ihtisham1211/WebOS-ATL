@@ -7,8 +7,8 @@ BT=$SDK/build-tools/${BUILD_TOOLS:-36.0.0}
 AJ=$SDK/platforms/android-34/android.jar
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/res/values" "$W/classes" "$W/gen"
-$BT/aapt2 compile --dir "$W/res" -o "$W/res.zip"
+mkdir -p "$W/classes" "$W/gen"
+$BT/aapt2 compile --dir "$(dirname "$0")/res" -o "$W/res.zip"
 $BT/aapt2 link -o "$W/base.apk" -I "$AJ" --manifest "$(dirname "$0")/AndroidManifest.xml" "$W/res.zip" --java "$W/gen"
 javac -source 8 -target 8 -nowarn -bootclasspath "$AJ" -cp "$AJ" -d "$W/classes" $(find "$(dirname "$0")/src" "$W/gen" -name '*.java')
 $BT/d8 --release --lib "$AJ" --output "$W" $(find "$W/classes" -name '*.class')

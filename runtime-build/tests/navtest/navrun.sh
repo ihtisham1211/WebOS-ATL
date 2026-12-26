@@ -28,6 +28,7 @@ s "C replace" 54; k D D O D R O
 s "D menu" 40; k D D O w0.5 D O w0.5 D
 s "E grid" 26; k D R R D D D D O U U U U U
 s "F long" 41; k h36 O D
+s "G layout" 42; k D O w0.8 D O w0.8 D O D R R L D O w0.8 D O w0.8 D O w0.8
 end '^ *(NT|K) '
 # how often a held key repeats depends on the machine: what a hold does is left out
 awk '/NT =====/{h=0} /^ *K h/{h=1} !h' "$OUT" | diff "$HERE/expected.txt" - && echo PASS || { echo FAIL; exit 1; }

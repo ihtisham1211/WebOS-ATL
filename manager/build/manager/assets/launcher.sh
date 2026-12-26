@@ -3,6 +3,7 @@
 # with this app's APK. Data and logs are in this app's run/ folder. bin/run is atlvdec (the hardware video helper):
 # started by SAM it execs this script; started here with a socket path it is the helper. LG's media pipeline only
 # accepts (and shows the picture of) a player whose exe is the app's bin/run, the exe of the app's luna role.
+[ "${1:-}" = --rootd ] && exit 2  # a bin/run without the root helper (below) ends here, as root: not another start
 D=$(cd "$(dirname "$0")/.." && pwd)
 ID=$(basename "$D")
 M=$(dirname "$D")/@MANAGER@
@@ -150,7 +151,10 @@ if [ -z "${ATL_ROOTD:-}" ] && [ -f /tmp/webosbrew_startup ]; then
 	HB="{\"command\":\"'$D/bin/run' --rootd '$ATL_ROOTD' $(id -u) $$ $([ "$(cv ENV_ATL_USB)" = 1 ] && echo 1 || echo 0) >/dev/null 2>&1 &\"}"
 	( for b in luna-send-pub luna-send; do
 		command -v $b >/dev/null 2>&1 || continue
-		$b -n 1 luna://org.webosbrew.hbchannel.service/exec "$HB" 2>&1 | head -c 300 & sleep 5; kill $! 2>/dev/null
+		$b -n 1 luna://org.webosbrew.hbchannel.service/exec "$HB" 2>&1 | head -c 300 &
+		p=$!; i=0; n=6  # 5 s at most; 0.3 s after its answer the other one is tried
+		while [ ! -S "$ATL_ROOTD" ] && [ $i -lt 100 ] && [ $n -gt 0 ]; do sleep 0.05; kill -0 $p 2>/dev/null || n=$((n-1)); i=$((i+1)); done
+		kill $p 2>/dev/null
 		[ -S "$ATL_ROOTD" ] && break
 	done ) < /dev/null >> "$L" 2>&1 &
 	i=0; while [ ! -S "$ATL_ROOTD" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i+1)); done

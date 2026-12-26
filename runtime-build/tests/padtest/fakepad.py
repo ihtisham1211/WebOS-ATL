@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""fakepad.py DIR add NODE xbox|generic|keyboard|lgrcu | DIR send NODE type:code:value ... | DIR unplug NODE
-A controller made of files: DIR/sys as /sys/class/input, DIR/dev as /dev/input (FIFOs with 32 bit input_events)."""
+"""fakepad.py DIR add NODE xbox|generic|keyboard|lgrcu [late] | DIR node NODE | DIR send NODE type:code:value ... | DIR unplug NODE
+A controller made of files: DIR/sys as /sys/class/input, DIR/dev as /dev/input (FIFOs with 32 bit input_events).
+late: no node yet (an open fails, as before udev has given the rights); "node" makes it."""
 import os, struct, sys, time
 d, cmd, node = sys.argv[1:4]
 dev, sysd = f"{d}/dev/{node}", f"{d}/sys/{node}/device"
@@ -16,11 +17,13 @@ KINDS = {  # name, vendor, product, keys, axes, force feedback
 }
 if cmd == "add":
     name, vendor, product, keys, axes, ff = KINDS[sys.argv[4]]
-    os.makedirs(f"{d}/dev", exist_ok=True); os.mkfifo(dev)
+    os.makedirs(f"{d}/dev", exist_ok=True); "late" in sys.argv or os.mkfifo(dev)
     tmp = f"{d}/.{node}"; os.makedirs(tmp + "/device/id"); os.makedirs(tmp + "/device/capabilities"); os.makedirs(f"{d}/sys", exist_ok=True)
     for f, v in {"name": name, "uniq": "", "id/vendor": vendor, "id/product": product, "capabilities/key": words(keys), "capabilities/abs": words(axes), "capabilities/ff": words(ff)}.items():
         open(f"{tmp}/device/{f}", "w").write(v + "\n")
     os.rename(tmp, f"{d}/sys/{node}")
+elif cmd == "node":
+    os.mkfifo(dev)
 elif cmd == "send":  # "w0.5" waits
     fd = os.open(dev, os.O_WRONLY)
     for a in sys.argv[4:]:
