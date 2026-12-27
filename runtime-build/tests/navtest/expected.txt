@@ -1,5 +1,6 @@
 NT paths: transformed true, memory stays
 NT redraw: true true
+NT texts: memory stays
 NT screen 0
 NT READY
 NT focus null

@@ -78,6 +78,25 @@ public class MainActivity extends Activity {
 		redraw();
 	}
 
+	/* paints and text layouts that nobody uses any more give their native memory back (they never did: 2 KB each) */
+	void texts(final int round, final long first) {
+		for (int i = 0; i < 6000; i++)
+			new android.text.StaticLayout("some text " + i, new android.text.TextPaint(), 500, android.text.Layout.Alignment.ALIGN_NORMAL, 1, 0, false).getHeight();
+		System.gc();
+		System.runFinalization();
+		h.postDelayed(new Runnable() { public void run() {
+			if (round < 3) {
+				texts(round + 1, round == 0 ? rssKb() : first);
+				return;
+			}
+			long grown = rssKb() - first;
+			log("texts: memory " + (grown < 15000 ? "stays" : "grows by " + grown + " KB"));
+			screen(0);
+			h.post(poll);
+			log("READY");
+		} }, 400);
+	}
+
 	/* a layer that only changed its transparency (Compose) says so to the view's parent: the view must be drawn again. A
 	 * menu that fades in stayed invisible. */
 	void redraw() {
@@ -89,9 +108,7 @@ public class MainActivity extends Activity {
 			v.getParent().onDescendantInvalidated(v, v);
 			h.postDelayed(new Runnable() { public void run() {
 				log("redraw: " + (before > 0) + " " + (draws[0] > before));
-				screen(0);
-				h.post(poll);
-				log("READY");
+				texts(0, 0);
 			} }, 700);
 		} }, 1500);
 	}
