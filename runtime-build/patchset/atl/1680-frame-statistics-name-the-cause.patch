@@ -1,0 +1,148 @@
+From 7b2a3661eb8dd4cfd1848055d30462dc950b8f1d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:51:05 -0600
+Subject: [PATCH] Choreographer: the frame statistics say what held a late
+ frame up
+
+ATL_FRAME_STATS=1 logged the app's own work only. It now has the time a frame's layout and drawing took on the main thread,
+and for the late frames whether the app, the drawing or something else took too long.
+---
+ .../views/android_view_ViewTreeObserver.c     | 21 ++++++++++++++++-
+ src/api-impl/android/view/Choreographer.java  | 23 +++++++++++++++----
+ 2 files changed, 39 insertions(+), 5 deletions(-)
+
+diff --git a/src/api-impl-jni/views/android_view_ViewTreeObserver.c b/src/api-impl-jni/views/android_view_ViewTreeObserver.c
+index 68cc0d9..f6d787b 100644
+--- a/src/api-impl-jni/views/android_view_ViewTreeObserver.c
++++ b/src/api-impl-jni/views/android_view_ViewTreeObserver.c
+@@ -114,13 +114,16 @@ gboolean atl_in_app_frame;
+ static GdkFrameClock *choreo_clock;
+ static gboolean choreo_wanted;
+ static int choreo_paints;
++static gint64 choreo_drawn_from, choreo_drawing; /* us: when the app's part of the frame ended; the last frame's layout and drawing */
+ 
+ static void choreo_update(GdkFrameClock *clock, gpointer user_data)
+ {
+ 	static jclass cls;
+ 	static jmethodID frame;
+-	if (!choreo_wanted)
++	if (!choreo_wanted) {
++		choreo_drawn_from = 0;
+ 		return;
++	}
+ 	choreo_wanted = FALSE;
+ 	JNIEnv *env = get_jni_env();
+ 	if (!frame) {
+@@ -130,6 +133,8 @@ static void choreo_update(GdkFrameClock *clock, gpointer user_data)
+ 	atl_in_app_frame = TRUE;
+ 	(*env)->CallStaticVoidMethod(env, cls, frame, (jlong)gdk_frame_clock_get_frame_time(clock) * 1000);
+ 	atl_in_app_frame = FALSE;
++	choreo_drawn_from = g_get_monotonic_time();
++	choreo_drawing = 0; /* the app has read the last frame's */
+ 	if ((*env)->ExceptionCheck(env))
+ 		atl_describe_exception(env, __func__);
+ }
+@@ -139,6 +144,12 @@ static void choreo_paint(GdkFrameClock *clock, gpointer user_data)
+ 	choreo_paints++;
+ }
+ 
++static void choreo_after_paint(GdkFrameClock *clock, gpointer user_data)
++{
++	if (choreo_drawn_from)
++		choreo_drawing = g_get_monotonic_time() - choreo_drawn_from;
++}
++
+ static GdkFrameClock *choreo_window_clock(void)
+ {
+ 	GdkFrameClock *clock = window && gtk_widget_get_mapped(window) ? gtk_widget_get_frame_clock(window) : NULL;
+@@ -147,11 +158,13 @@ static GdkFrameClock *choreo_window_clock(void)
+ 	if (choreo_clock) {
+ 		g_signal_handlers_disconnect_by_func(choreo_clock, choreo_update, NULL);
+ 		g_signal_handlers_disconnect_by_func(choreo_clock, choreo_paint, NULL);
++		g_signal_handlers_disconnect_by_func(choreo_clock, choreo_after_paint, NULL);
+ 		g_object_unref(choreo_clock);
+ 	}
+ 	choreo_clock = g_object_ref(clock);
+ 	g_signal_connect(clock, "update", G_CALLBACK(choreo_update), NULL);
+ 	g_signal_connect(clock, "paint", G_CALLBACK(choreo_paint), NULL);
++	g_signal_connect(clock, "after-paint", G_CALLBACK(choreo_after_paint), NULL);
+ 	return clock;
+ }
+ 
+@@ -171,3 +184,9 @@ JNIEXPORT jint JNICALL Java_android_view_Choreographer_nativePaints(JNIEnv *env,
+ 	choreo_window_clock();
+ 	return choreo_paints;
+ }
++
++/* us the last frame's layout and drawing took on the main thread, 0 if it had none */
++JNIEXPORT jlong JNICALL Java_android_view_Choreographer_nativeDrawing(JNIEnv *env, jclass this_class)
++{
++	return choreo_drawing;
++}
+diff --git a/src/api-impl/android/view/Choreographer.java b/src/api-impl/android/view/Choreographer.java
+index 7e56bae..b8a32e0 100644
+--- a/src/api-impl/android/view/Choreographer.java
++++ b/src/api-impl/android/view/Choreographer.java
+@@ -408,6 +408,7 @@ public final class Choreographer {
+ 
+ 	private static native boolean nativeRequestFrame();
+ 	private static native int nativePaints();
++	private static native long nativeDrawing();
+ 
+ 	/* a rooted TV: the launcher's root helper (native/atlvdec/rootd.c) makes this file while the TV shows its screen saver
+ 	 * or its picture is off. A music player spent as much there as on screen: it goes on with two frames a second */
+@@ -460,16 +461,20 @@ public final class Choreographer {
+ 	/* one line for each second with frames: in extra logging (ATL_SKIA_ROOT_STATS=1), or alone with ATL_FRAME_STATS=1 */
+ 	private static final boolean STATS = "1".equals(System.getenv("ATL_SKIA_ROOT_STATS")) || "1".equals(System.getenv("ATL_FRAME_STATS"));
+ 	private long statsStart, statsWork, statsLongest, statsGap, statsLast;
+-	private int statsFrames, statsPaints, statsLate;
++	private int statsFrames, statsPaints, statsLate, statsLateApp, statsLateDrawing;
++	private long statsDrawing, statsLongestDrawing, statsLastWork;
+ 	private String statsGc = "0", statsGcMs = "0", statsBytes = "0";
+ 
+ 	private static long since(String now, String before) { return Long.parseLong(now) - Long.parseLong(before); }
+ 
+ 	private void stats(long start, long end) {
++		long drawing = nativeDrawing(), work = statsLastWork; /* both of the frame before this one */
++		statsLastWork = end - start;
+ 		if (statsStart == 0 || start - statsLast > 1000000000L) { /* a new animation */
+ 			statsStart = start;
+ 			statsWork = statsLongest = statsGap = 0;
+-			statsFrames = statsLate = 0;
++			statsFrames = statsLate = statsLateApp = statsLateDrawing = 0;
++			statsDrawing = statsLongestDrawing = 0;
+ 			statsPaints = nativePaints();
+ 			statsGc = dalvik.system.VMDebug.getRuntimeStat("art.gc.gc-count");
+ 			statsGcMs = dalvik.system.VMDebug.getRuntimeStat("art.gc.gc-time");
+@@ -477,8 +482,15 @@ public final class Choreographer {
+ 		} else {
+ 			long gap = start - statsLast;
+ 			statsGap = Math.max(statsGap, gap);
+-			if (gap > 25000000L)
++			statsDrawing += drawing;
++			statsLongestDrawing = Math.max(statsLongestDrawing, drawing);
++			if (gap > 25000000L) { /* what held it up: more than half a frame's time in one part, or something else */
+ 				statsLate++;
++				if (work > 8000000L && work >= drawing * 1000)
++					statsLateApp++;
++				else if (drawing > 8000)
++					statsLateDrawing++;
++			}
+ 		}
+ 		statsLast = start;
+ 		statsFrames++;
+@@ -493,7 +505,10 @@ public final class Choreographer {
+ 		                   + (nativePaints() - statsPaints) + " painted, " + statsLate + " late, longest gap " + statsGap / NANOS_PER_MS
+ 		                   + " ms; app work " + statsWork / statsFrames / 1000 + " us a frame, longest " + statsLongest / 1000 + " us; Java "
+ 		                   + since(bytes, statsBytes) / 1024 + " KB allocated, " + since(gc, statsGc) + " GCs " + since(ms, statsGcMs)
+-		                   + " ms, heap " + ((r.totalMemory() - r.freeMemory()) >> 20) + "/" + (r.totalMemory() >> 20) + " MB");
++		                   + " ms, heap " + ((r.totalMemory() - r.freeMemory()) >> 20) + "/" + (r.totalMemory() >> 20) + " MB; drawing "
++		                   + statsDrawing / statsFrames + " us a frame, longest " + statsLongestDrawing
++		                   + " us; late because of the app " + statsLateApp + ", the drawing " + statsLateDrawing + ", other "
++		                   + (statsLate - statsLateApp - statsLateDrawing));
+ 		statsStart = 0;
+ 	}
+ 
+-- 
+2.56.0
+
