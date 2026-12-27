@@ -391,6 +391,13 @@ NT focus rows
 K 36
 NT click row 2
 NT focus null
+K 9
+NT back
 K 36
 NT focus rows
+K 36
 NT click row 2
+K 116
+K 36
+NT click row 3
+K 116

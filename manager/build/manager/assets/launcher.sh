@@ -147,7 +147,7 @@ V=/tmp/xdg/atlvdec-$(echo "$ID" | tr . -)
 # for, 2 s at most. Homebrew Channel leaves /tmp/webosbrew_startup when it starts as root at boot: a TV without it skips this. ATL_ROOTD is set after an exec of this script: still there
 if [ -z "${ATL_ROOTD:-}" ] && [ -f /tmp/webosbrew_startup ]; then
 	export ATL_ROOTD=$V.root
-	rm -f "$ATL_ROOTD"
+	rm -f "$ATL_ROOTD" "$ATL_ROOTD.dark"  # .dark: the TV shows its screen saver; from a helper that was killed the app would stay slow
 	HB="{\"command\":\"'$D/bin/run' --rootd '$ATL_ROOTD' $(id -u) $$ $([ "$(cv ENV_ATL_USB)" = 1 ] && echo 1 || echo 0) >/dev/null 2>&1 &\"}"
 	( for b in luna-send-pub luna-send; do
 		command -v $b >/dev/null 2>&1 || continue
