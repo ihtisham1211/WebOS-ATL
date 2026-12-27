@@ -1336,25 +1336,43 @@ SkRect rec_diff(Damage &d, Recording *a, Recording *b, const SkMatrix &m, const 
 		same(head++);
 	while (tail < na - head && tail < nb - head && same_op(*a, na - 1 - tail, *b, nb - 1 - tail))
 		same(nb - 1 - tail++);
-	for (int i = head; i < na - tail || i < nb - tail; i++) {
-		if (na == nb && same_op(*a, i, *b, i)) {
-			same(i);
+	auto gone = [&](int i) {
+		const Recording::Op &o = a->ops[i];
+		AtlNode *n = o.kid >= 0 && !a->kids[o.kid].filtered ? AtlNode::of(a->kids[o.kid].d) : nullptr;
+		if (n)
+			d.add(n->walk == d.walk ? n->old : n->epoch == d.epoch ? n->dev : SkRect::Make(d.window));
+		else
+			d.add(both(m.mapRect(a->bounds[i]), clip));
+	};
+	auto come = [&](int j) {
+		SkRect at = both(m.mapRect(b->bounds[j]), clip);
+		if (b->ops[j].kid >= 0)
+			area.join(at = kid_new(d, b, j, m, clip));
+		d.add(at);
+	};
+	int i = head, j = head, ea = na - tail, eb = nb - tail;
+	while (i < ea || j < eb) {
+		if (i < ea && j < eb && same_op(*a, i, *b, j)) {
+			i++;
+			same(j++);
 			continue;
 		}
-		if (i < na - tail) {
-			const Recording::Op &o = a->ops[i];
-			AtlNode *n = o.kid >= 0 && !a->kids[o.kid].filtered ? AtlNode::of(a->kids[o.kid].d) : nullptr;
-			if (n)
-				d.add(n->walk == d.walk ? n->old : n->epoch == d.epoch ? n->dev : SkRect::Make(d.window));
-			else
-				d.add(both(m.mapRect(a->bounds[i]), clip));
-		}
-		if (i < nb - tail) {
-			SkRect at = both(m.mapRect(b->bounds[i]), clip);
-			if (b->ops[i].kid >= 0)
-				area.join(at = kid_new(d, b, i, m, clip));
-			d.add(at);
-		}
+		/* one operation changed, or some came or went: up to 32, then two of the same again. Else all the rest is new. */
+		int p = ea - i, q = eb - j;
+		if (p && q && a->ops[i].type == b->ops[j].type)
+			p = q = 1;
+		else
+			for (int k = 1; k <= 32 && p == ea - i && q == eb - j; k++)
+				for (int x = 0; x <= k; x++)
+					if (i + x + 1 < ea && j + k - x + 1 < eb && same_op(*a, i + x, *b, j + k - x) &&
+					    same_op(*a, i + x + 1, *b, j + k - x + 1)) {
+						p = x, q = k - x;
+						break;
+					}
+		while (p--)
+			gone(i++);
+		while (q--)
+			come(j++);
 	}
 	return area;
 }
@@ -1937,6 +1955,15 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 			}
 			if (!noted)
 				rb->epoch = ++epochs;
+			if (f.partial && areas.empty() && rb->tex) { /* asked for, but nothing looks different: the last frame again */
+				rb->show(node, gen);
+				if (g_root_check)
+					root_check(rb->surface.get(), node, scale, areas);
+				gtk.snapshot_append_texture(snapshot, rb->tex, &at);
+				done = true;
+			}
+		}
+		if (rb && !done) {
 			g_cull = f.partial ? rb->epoch : 0;
 			f.k = rb->surface->getCanvas();
 			for (const SkIRect &area : areas) {
@@ -1950,7 +1977,7 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 			}
 			g_cull = 0;
 			g_gpu.gr->flushAndSubmit(rb->surface.get(), GrSyncCpu::kNo);
-			rb->show(f.holes.empty() ? node : nullptr, gen);
+			rb->show(f.holes.empty() ? node : nullptr, g_live_gen);
 			if (f.partial && g_root_check)
 				root_check(rb->surface.get(), node, scale, areas);
 			if (probe) {

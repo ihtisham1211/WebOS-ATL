@@ -1843,7 +1843,10 @@ bool same_clip(const SkRecords::ClipOpAndAA &a, const SkRecords::ClipOpAndAA &b)
 bool same_op(const Recording &a, int i, const Recording &b, int j)
 {
 	const Recording::Op &x = a.ops[i], &y = b.ops[j];
-	if (x.type != y.type || a.bounds[i] != b.bounds[j])
+	if (x.type != y.type)
+		return false;
+	/* what a save, a move or a clip has an effect on is compared by itself */
+	if (x.type >= SkRecords::DrawArc_Type && a.bounds[i] != b.bounds[j])
 		return false;
 	if (x.p == y.p)
 		return true;
