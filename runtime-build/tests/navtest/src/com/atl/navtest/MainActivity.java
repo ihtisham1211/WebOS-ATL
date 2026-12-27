@@ -75,9 +75,25 @@ public class MainActivity extends Activity {
 		paths();
 		root = new LinearLayout(this); root.setOrientation(1);
 		setContentView(root);
-		screen(0);
-		h.post(poll);
-		log("READY");
+		redraw();
+	}
+
+	/* a layer that only changed its transparency (Compose) says so to the view's parent: the view must be drawn again. A
+	 * menu that fades in stayed invisible. */
+	void redraw() {
+		final int[] draws = {0};
+		final View v = new View(this) { protected void onDraw(android.graphics.Canvas c) { draws[0]++; } };
+		root.addView(v, new LinearLayout.LayoutParams(50, 50));
+		h.postDelayed(new Runnable() { public void run() {
+			final int before = draws[0];
+			v.getParent().onDescendantInvalidated(v, v);
+			h.postDelayed(new Runnable() { public void run() {
+				log("redraw: " + (before > 0) + " " + (draws[0] > before));
+				screen(0);
+				h.post(poll);
+				log("READY");
+			} }, 700);
+		} }, 1500);
 	}
 
 	public boolean onKeyDown(int code, KeyEvent e) {
