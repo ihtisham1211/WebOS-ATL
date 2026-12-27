@@ -44,6 +44,7 @@
 #include "include/core/SkData.h"
 #include "include/core/SkDrawable.h"
 #include "include/core/SkFont.h"
+#include "include/core/SkFontArguments.h"
 #include "include/core/SkFontMgr.h"
 #include "include/core/SkGraphics.h"
 #include "include/core/SkImage.h"
@@ -1026,10 +1027,15 @@ void gpu_current()
 	g_gpu.done.clear();
 }
 
+std::vector<void *> g_borrowed; /* textures of the app that the frame being drawn samples (image_to_draw) */
+
 /* Skia is done with GTK's context for now: GL state back to what GTK's renderer expects (it sets its program, buffers,
  * textures, samplers, viewport, scissor, blend function and framebuffer itself, the rest it takes as GL's defaults) */
 void gpu_done()
 {
+	for (void *t : g_borrowed) /* the frame is submitted: the app may draw into them again */
+		gtk.object_unref(t);
+	g_borrowed.clear();
 	if (!g_gpu.shared_gtk || g_gpu.state != 1)
 		return;
 	g_gpu.BindFramebuffer(0x8D40 /* GL_FRAMEBUFFER */, 0);
@@ -1836,6 +1842,32 @@ EXPORT void atlskia_set_video_frame_fn(void *(*fn)(void *, int *))
 	g_video_frame_fn = fn;
 }
 
+/* ---- the image of a texture that is drawn onto `k` now ---- */
+sk_sp<SkImage> image_to_draw(SkCanvas *k, void *texture)
+{
+#ifdef ATL_SKIA_GPU
+	/* a frame an app drew with OpenGL (TextureView, GLSurfaceView): already a texture of GTK's contexts, sampled as it is.
+	 * Before, each was read back from the GPU and uploaded again, every frame. libandroid's egl.c sets its GL name. */
+	GrRecordingContext *gr = k->recordingContext(); /* none: the CPU draws, or this is a recording */
+	if (gr && gr == g_gpu.gr.get() && texture && gtk.object_get_data) {
+		GrGLTextureInfo ti;
+		ti.fTarget = 0x0DE1 /* GL_TEXTURE_2D */;
+		ti.fID = (unsigned)(uintptr_t)gtk.object_get_data(texture, "atl-gl-texture");
+		ti.fFormat = 0x8058 /* GL_RGBA8 */;
+		if (ti.fID) {
+			GrBackendTexture bt = GrBackendTextures::MakeGL(gtk.texture_get_width(texture), gtk.texture_get_height(texture),
+			                                                skgpu::Mipmapped::kNo, ti);
+			if (sk_sp<SkImage> img = SkImages::BorrowTextureFrom(gr, bt, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType,
+			                                                     kPremul_SkAlphaType, nullptr)) {
+				g_borrowed.push_back(gtk.object_ref(texture));
+				return img;
+			}
+		}
+	}
+#endif
+	return image_for_texture(texture);
+}
+
 class VideoMark final : public SkDrawable {
 public:
 	VideoMark(void *widget, float w, float h) : widget(widget), w(w), h(h) {}
@@ -1862,7 +1894,7 @@ private:
 	{
 		int flip = 0;
 		void *texture = g_video_frame_fn ? g_video_frame_fn(widget, &flip) : nullptr;
-		sk_sp<SkImage> img = image_for_texture(texture);
+		sk_sp<SkImage> img = image_to_draw(k, texture);
 		if (!img)
 			return;
 		SkAutoCanvasRestore restore(k, true);

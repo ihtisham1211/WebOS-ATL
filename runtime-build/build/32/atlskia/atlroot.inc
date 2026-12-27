@@ -119,6 +119,8 @@ struct Gsk {
 	P (*hb_face_ref)(P);
 	P (*hb_face_blob)(P);
 	unsigned (*hb_face_index)(P);
+	unsigned (*hb_axes)(P, unsigned, unsigned *, void *); /* these two may be missing: no variable fonts then */
+	const float *(*hb_coords)(P, unsigned *);
 	const char *(*hb_blob_data)(P, unsigned *);
 	void (*hb_blob_destroy)(P);
 	/* GObject data, textures */
@@ -281,6 +283,8 @@ bool gsk_ready()
 #undef O
 	if (missing)
 		return false;
+	*(void **)&gsk.hb_axes = dlsym(RTLD_DEFAULT, "hb_ot_var_get_axis_infos");
+	*(void **)&gsk.hb_coords = dlsym(RTLD_DEFAULT, "hb_font_get_var_coords_design");
 	const char *states[4] = {"gdk_color_state_get_srgb", "gdk_color_state_get_srgb_linear", "gdk_color_state_get_rec2100_pq",
 	                         "gdk_color_state_get_rec2100_linear"};
 	for (int i = 0; i < 4; i++) {
@@ -424,6 +428,24 @@ FontInfo *font_info(P font)
 			gsk.hb_face_ref(face);
 			g_hb_faces[face] = fi->tf;
 		}
+	}
+	/* a variable font has all its weights and widths in one file: the ones this Pango font stands for */
+	unsigned nc = 0;
+	const float *coords = fi->tf && gsk.hb_axes && gsk.hb_coords ? gsk.hb_coords(hbf, &nc) : nullptr;
+	if (coords && nc) {
+		struct Axis { unsigned index, tag, name, flags; float min, def, max; unsigned reserved; }; /* hb_ot_var_axis_info_t */
+		static_assert(sizeof(Axis) == 32, "hb_ot_var_axis_info_t");
+		Axis axes[16];
+		unsigned n = 16;
+		gsk.hb_axes(face, 0, &n, axes);
+		SkFontArguments::VariationPosition::Coordinate at[16];
+		if (n > nc)
+			n = nc;
+		for (unsigned i = 0; i < n; i++)
+			at[i] = {axes[i].tag, coords[i]};
+		sk_sp<SkTypeface> v = fi->tf->makeClone(SkFontArguments().setVariationDesignPosition({at, (int)n}));
+		if (v)
+			fi->tf = v;
 	}
 	if (!fi->tf)
 		fi->tf = g_typeface;
@@ -569,8 +591,7 @@ void draw_texture(Frame &f, P texture, const SkRect &dst, const SkSamplingOption
 		f.k->restore();
 		return;
 	}
-	sk_sp<SkImage> img = image_for_texture(texture);
-	if (img)
+	if (sk_sp<SkImage> img = image_to_draw(f.k, texture))
 		f.k->drawImageRect(img, dst, so);
 }
 

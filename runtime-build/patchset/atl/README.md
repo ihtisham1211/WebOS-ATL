@@ -59,6 +59,10 @@ use the assembled tree. Patch numbers specify application order.
 | 1660 | A view is drawn again when only the transparency, place or scale of one of its layers changed: Compose menus that fade in |
 | 1670 | Paints and text layouts give their native memory back when nobody uses them any more |
 | 1680 | `ATL_FRAME_STATS=1` also logs the drawing time and what held late frames up |
+| 1690 | What an app draws with OpenGL into a view reaches the window without a copy; a `TextureView` out of sight ends its surface |
+| 1700 | The app's own fonts, icon fonts among them; `Paint.getTextBounds()` is the drawn shape |
+| 1710 | Layout events for `ImageView`, `TextView` and `ProgressBar`; several attach listeners; overlay parents; `Space`; `android:translationX/Y` |
+| 1720 | An `ImageView` draws its image in the image's own size and the view's state; no GTK button behind an `ImageButton` |
 
 ## Read or compare the source
 

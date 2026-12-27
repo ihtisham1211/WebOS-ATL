@@ -14,6 +14,9 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Messages an app asks to get back arrive.** `PendingIntent.send` with a result did nothing; it now sends.
 - **A video the TV refuses no longer ends hardware video.** When the TV refused a video's sound or its Dolby Vision, the second try closed the video helper. The video now plays without them.
 - **Smoother music players.** The window's drawing no longer copies every layer for each frame, and on TVs with 2 GB of memory or more apps are compiled ahead when they are installed, so the first half minute no longer stutters.
+- **Apps in their own fonts.** Apps now show their own fonts instead of the TV's, and with them the symbols many apps draw as letters of a font: play buttons, arrows and menus were empty or foreign characters.
+- **Pictures and pages that stayed empty.** Covers that load once their place on the screen is known now appear, and pages with spacers in their layout are no longer pushed out of sight.
+- **Animated banners cost far less.** What an app draws with OpenGL inside a page is shown without copying it for every frame (drawing took 21 ms a frame, now 5), and stops when it is scrolled out of sight.
 - **Memory that stays level.** Animated shapes, text and paint objects gave no memory back: a music player grew by 8 MB a minute.
 
 ## 0.2.261
