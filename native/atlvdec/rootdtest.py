@@ -49,7 +49,12 @@ with tempfile.TemporaryDirectory() as d:
         'char l[40], p[99] = ""; snprintf(l, 40, "/proc/self/fd/%%d", fd); if (readlink(l, p, 98) < 0) return -1;\n'
         'if (strstr(p, "event252")) memset(k, 255, 0x2ff / 8); else if (strstr(p, "event250")) k[0x130 / 8] = 1; else k[30 / 8] = 64; return 0; }\n'
         'int main(int c, char **v) { return rootd_main(c, v); }\n' % HERE)
-    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
+    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-U_TIME_BITS", "-U_FILE_OFFSET_BITS", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
+    # the TV's screen state: luna-send prints what is written into the pipe, and ends with its stdin
+    os.mkfifo(d + "/power")
+    open(d + "/luna-send", "w").write('#!/bin/sh\necho $$ > %s/luna.pid\ncat <> %s/power &\ncat > /dev/null\nkill $!\necho end >> %s/luna.end\n' % (d, d, d))
+    os.chmod(d + "/luna-send", 0o755)
+    os.environ["PATH"] = d + ":" + os.environ["PATH"]
     open(gov, "w").write("ondemand")  # a file is not cut by a shorter write as sysfs is: compared by its start
     bus = "/dev/bus/usb/250"
     os.makedirs(bus)
@@ -79,6 +84,11 @@ with tempfile.TemporaryDirectory() as d:
         time.sleep(.5)
         check("the app has priority", os.getpriority(os.PRIO_PROCESS, app.pid) == -5)
         check("the CPU runs fast", open(gov).read().startswith("performance"))
+        for state, more, dark in (("Active", "", False), ("Screen Saver", "", True), ("Active", ', "processing": "Request Screen Saver"', False), ("Screen Off", "", True), ("Active", "", False), ("Screen Saver", "", True)):
+            with open(d + "/power", "w") as f:
+                f.write('{ "state": "%s"%s, "returnValue": true }\n' % (state, more))
+            time.sleep(.3)
+            check("screen %s%s: dark %s" % (state, more, dark), os.path.exists(sock + ".dark") == dark)
         check("webcam", ask(sock, bus + "/001") == "0 fd 1201", ask(sock, bus + "/001"))
         check("game controller", ask(sock, "/dev/input/event250") == "0 fd 7061", ask(sock, "/dev/input/event250"))
         check("keyboard: refused", ask(sock, "/dev/input/event251") == "-13", ask(sock, "/dev/input/event251"))
@@ -106,7 +116,9 @@ with tempfile.TemporaryDirectory() as d:
         check("the CPU still runs fast for the second app", open(gov).read().startswith("performance"), open(gov).read())
         check("the next start's helper still answers", ask(sock, bus + "/001") == "0 fd 1201", ask(sock, bus + "/001"))
         app2.kill(), app2.wait(), p2.wait(4)
-        check("nothing stays", not os.path.exists(sock))
+        time.sleep(.5)
+        check("nothing stays", not os.path.exists(sock) and not os.path.exists(sock + ".dark"))
+        check("luna-send has ended", open(d + "/luna.end").read().count("end") >= 3, open(d + "/luna.end").read())
         check("the CPU as before", open(gov).read().startswith("ondemand"), open(gov).read())
     finally:
         for f in os.listdir(bus):

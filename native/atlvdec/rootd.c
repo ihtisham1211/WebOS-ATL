@@ -7,6 +7,7 @@
  *     (not keyboards or the remote) and, if the user turned "USB devices" on for the app (<usb> 1), USB
  *     devices that are no hubs, drives, keyboards or network and Bluetooth adapters; only to the app's own user.
  *   - Speed: the launcher and all it starts run at nice -5, and the CPU's and GPU's governor is "performance"; it is put back.
+ *   - Screen: while the TV shows its screen saver or its picture is off (music), <socket>.dark exists: the app draws slowly.
  * Nothing stays: it ends with the app, installs nothing and changes no file of the system. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -172,6 +173,55 @@ static void cpu_fast(void)
 	}
 }
 
+/* the TV's screen state, line by line, from a luna-send that ends with this process (its stdin closes) */
+static int power_open(void)
+{
+	int in[2], out[2];
+	if (pipe2(in, O_CLOEXEC))
+		return -1;
+	if (pipe2(out, O_CLOEXEC)) {
+		close(in[0]), close(in[1]);
+		return -1;
+	}
+	pid_t p = fork();
+	if (p == 0) {
+		dup2(in[0], 0), dup2(out[1], 1);
+		execlp("luna-send", "luna-send", "-i", "luna://com.webos.service.tvpower/power/getPowerState", "{\"subscribe\":true}", (char *)NULL);
+		_exit(127);
+	}
+	close(in[0]), close(out[1]); /* in[1] stays open */
+	if (p > 0)
+		return out[0];
+	close(in[1]), close(out[0]);
+	return -1;
+}
+
+/* false: luna-send has ended */
+static int power_read(int fd, const char *dark)
+{
+	static char buf[1024];
+	static size_t n;
+	ssize_t k = read(fd, buf + n, sizeof(buf) - 1 - n);
+	if (k <= 0) {
+		unlink(dark);
+		return 0;
+	}
+	buf[n += (size_t)k] = 0;
+	for (char *e; (e = strchr(buf, '\n')); memmove(buf, e + 1, n + 1)) {
+		char state[32], *s = strstr(buf, "\"state\"");
+		*e = 0, n -= (size_t)(e + 1 - buf);
+		if (!s || s > e || sscanf(s + 7, " : \"%31[^\"]", state) != 1)
+			continue;
+		if (!strcmp(state, "Screen Saver") || !strcmp(state, "Screen Off"))
+			close(open(dark, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644));
+		else
+			unlink(dark);
+	}
+	if (n == sizeof(buf) - 1)
+		n = 0;
+	return 1;
+}
+
 int rootd_main(int argc, char **argv)
 {
 	struct sockaddr_un a = {.sun_family = AF_UNIX};
@@ -180,12 +230,13 @@ int rootd_main(int argc, char **argv)
 	uid_t uid = (uid_t)strtoul(argv[3], NULL, 10);
 	pid_t pid = (pid_t)atoi(argv[4]);
 	usb_on = !strcmp(argv[5], "1");
-	char proc[32];
+	char proc[32], dark[sizeof(a.sun_path) + 8];
 	struct stat st;
 	snprintf(proc, sizeof(proc), "/proc/%d", (int)pid);
 	if (pid <= 1 || stat(proc, &st) || st.st_uid != uid)
 		return 2;
 	strcpy(a.sun_path, argv[2]);
+	snprintf(dark, sizeof(dark), "%s.dark", a.sun_path);
 	for (int i = 3; i < 1024; i++)
 		close(i); /* Homebrew Channel's own sockets and files, inherited */
 	struct sigaction sa = {.sa_handler = on_stop};
@@ -195,15 +246,19 @@ int rootd_main(int argc, char **argv)
 		return 1;
 	setpriority(PRIO_PROCESS, (id_t)pid, -5); /* before the socket is there: the launcher waits for it, its children inherit */
 	cpu_find(), cpu_fast();
-	unlink(a.sun_path);
+	unlink(a.sun_path), unlink(dark);
 	umask(0); /* who asks is checked in serve() */
 	setsid(); /* not stopped with Homebrew Channel's service */
 	struct stat mine = {0};
 	int rc = bind(s, (struct sockaddr *)&a, sizeof(a)) || listen(s, 8);
 	lstat(a.sun_path, &mine);
+	signal(SIGCHLD, SIG_IGN);
+	int power = rc ? -1 : power_open();
 	while (!rc && !stop && !stat(proc, &st) && st.st_uid == uid) {
-		struct pollfd p = {s, POLLIN, 0};
-		int c = poll(&p, 1, 1000) > 0 ? accept4(s, NULL, NULL, SOCK_CLOEXEC) : -1;
+		struct pollfd p[2] = {{s, POLLIN, 0}, {power, POLLIN, 0}}; /* -1 is skipped */
+		int c = poll(p, 2, 1000) > 0 && p[0].revents ? accept4(s, NULL, NULL, SOCK_CLOEXEC) : -1;
+		if (p[1].revents && !power_read(power, dark))
+			close(power), power = -1;
 		if (c >= 0)
 			serve(c, uid), close(c);
 		cpu_fast();
@@ -212,6 +267,6 @@ int rootd_main(int argc, char **argv)
 		if (gov[i].was[0])
 			rw(gov[i].path, NULL, 0, gov[i].was);
 	if (!lstat(a.sun_path, &st) && st.st_ino == mine.st_ino) /* or the app was opened again and this is the new helper's */
-		unlink(a.sun_path);
+		unlink(a.sun_path), unlink(dark);
 	return rc;
 }

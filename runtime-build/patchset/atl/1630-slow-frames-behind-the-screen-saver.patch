@@ -1,0 +1,54 @@
+From 46a642e6e3e5a776518d470205453276ce7d00a2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 18:10:17 -0600
+Subject: [PATCH] Choreographer: two frames a second while nobody sees the
+ picture
+
+The TV goes on asking for frames under its screen saver and with the picture off, which is where a music player spends most
+of its time: one scrolling title used 88 % of a core behind the screen saver. On a rooted TV the launcher's root helper
+(native/atlvdec/rootd.c) makes $ATL_ROOTD.dark while the TV's power state is "Screen Saver" or "Screen Off".
+---
+ src/api-impl/android/view/Choreographer.java | 23 ++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/src/api-impl/android/view/Choreographer.java b/src/api-impl/android/view/Choreographer.java
+index 9908a5c..7e56bae 100644
+--- a/src/api-impl/android/view/Choreographer.java
++++ b/src/api-impl/android/view/Choreographer.java
+@@ -409,10 +409,33 @@ public final class Choreographer {
+ 	private static native boolean nativeRequestFrame();
+ 	private static native int nativePaints();
+ 
++	/* a rooted TV: the launcher's root helper (native/atlvdec/rootd.c) makes this file while the TV shows its screen saver
++	 * or its picture is off. A music player spent as much there as on screen: it goes on with two frames a second */
++	private static final java.io.File DARK = System.getenv("ATL_ROOTD") != null ? new java.io.File(System.getenv("ATL_ROOTD") + ".dark") : null;
++	private static final long DARK_FRAME_MS = 500;
++	private boolean dark;
++	private long darkChecked;
++
++	private boolean isDark() {
++		long now = System.nanoTime();
++		if (DARK != null && now - darkChecked >= (dark ? 0 : 1000000000L)) {
++			darkChecked = now;
++			boolean was = dark;
++			dark = DARK.exists();
++			if (dark != was)
++				Log.i(TAG, dark ? "nobody sees the picture: two frames a second" : "the picture is seen again");
++		}
++		return dark;
++	}
++
+ 	private void requestDisplayFrame() {
+ 		mHandler.removeMessages(MSG_DO_FRAME);
+ 		Message msg = mHandler.obtainMessage(MSG_DO_FRAME);
+ 		msg.setAsynchronous(true);
++		if (isDark()) {
++			mHandler.sendMessageDelayed(msg, DARK_FRAME_MS);
++			return;
++		}
+ 		mHandler.sendMessageDelayed(msg, nativeRequestFrame() ? NO_FRAME_MS : sFrameDelay);
+ 	}
+ 
+-- 
+2.56.0
+
