@@ -1,16 +1,16 @@
-From 93808781aadb1f1877f24fb48e09cc35e9a41137 Mon Sep 17 00:00:00 2001
+From b56b84319ccdab8d20b9463571bb82d3cfd8a958 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 17:34:16 -0600
-Subject: [PATCH] Java heap: as much free space as Android's 2 GB devices have
+Subject: [PATCH] Java heap: more free space than ART's 2 MB
 
-ART's default leaves 2 MB (4 MB for the app on screen). An animation used that up twice a second on a 2 GB TV, and
-collecting took a quarter of a CPU core. TVs under 2 GB keep their small heap.
+ART's default leaves 2 MB (4 MB for the app on screen), which an animation filled several times a second on a 2 GB TV. Now
+4 MB (8 MB on screen): half as many collections. TVs under 2 GB keep their small heap.
 ---
  src/main-executable/main.c | 7 +++++--
  1 file changed, 5 insertions(+), 2 deletions(-)
 
 diff --git a/src/main-executable/main.c b/src/main-executable/main.c
-index e3f02d1..5422354 100644
+index e3f02d1..9ad00a9 100644
 --- a/src/main-executable/main.c
 +++ b/src/main-executable/main.c
 @@ -203,8 +203,7 @@ JNIEnv *create_vm(char *api_impl_jar, char *apk_classpath, char *framework_res_a
@@ -28,9 +28,9 @@ index e3f02d1..5422354 100644
  		options[option_counter++].optionString = "-XX:HeapTargetUtilization=0.9";
  		options[option_counter++].optionString = "-XX:ForegroundHeapGrowthMultiplier=1.0";
 +	} else {
-+		/* Android's setting for devices with 2 GB (phone-xhdpi-2048-dalvik-heap.mk). ART's own 2 MB is no device's: an
-+		 * animation filled it twice a second, and collecting took a quarter of a CPU core for as long as it ran. */
-+		options[option_counter++].optionString = "-XX:HeapMaxFree=8m";
++		/* twice this for the app on screen. ART's own 2 MB, less than any device's, was full several times a second when an
++		 * animation made garbage */
++		options[option_counter++].optionString = "-XX:HeapMaxFree=4m";
  	}
  
  	if (!heap_copy) {

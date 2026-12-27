@@ -48,12 +48,13 @@ use the assembled tree. Patch numbers specify application order.
 | 1550 | SeekBar and Spinner with the remote |
 | 1560 | Apps can keep the screen on (`ATL_AWAKE`, answered by the launcher's helper) |
 | 1570 | USB devices on a rooted TV, opened by the launcher's root helper; `PendingIntent.send` with a result |
-| 1580 | 60 fps video in ExoPlayer: the sound's position moves evenly |
+| 1580 | 60 fps video in ExoPlayer leaves time for the sound (apps that see an Android before 5) |
 | 1590 | Music players: a crash and a leak in the sound decoders, no silent playback of prepared tracks |
 | 1600 | More free Java heap on TVs with 2 GB or more: fewer collections |
 | 1610 | The app's frames come from the window's frame clock; `ATL_FRAME_STATS=1` logs them once a second |
 | 1620 | A layer recorded with Skia says that it is valid: Compose no longer records the whole screen for every frame |
 | 1630 | Two frames a second behind the TV's screen saver or with the picture off (rooted TV, launcher's root helper) |
+| 1640 | The focus inside a Compose view returns to where it was lost: song after song in a list with the remote |
 
 ## Read or compare the source
 
