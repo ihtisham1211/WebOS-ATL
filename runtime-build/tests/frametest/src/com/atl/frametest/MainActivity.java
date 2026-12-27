@@ -45,8 +45,26 @@ public class MainActivity extends Activity {
 		}
 	}
 
+	/* what Compose asks a layer before each frame: false and it records the layer again (android.view.RenderNode is hidden) */
+	static boolean layerKept() throws Exception {
+		Class<?> c = Class.forName("android.view.RenderNode");
+		Object node = c.getMethod("create", String.class, View.class).invoke(null, "layer", null);
+		java.lang.reflect.Method valid = c.getMethod("isValid");
+		boolean before = (Boolean)valid.invoke(node);
+		Object canvas = c.getMethod("start", int.class, int.class).invoke(node, 10, 10);
+		for (java.lang.reflect.Method m : c.getMethods())
+			if (m.getName().equals("end"))
+				m.invoke(node, canvas);
+		return !before && (Boolean)valid.invoke(node);
+	}
+
 	protected void onCreate(Bundle b) {
 		super.onCreate(b);
+		try {
+			System.out.println("FT layer kept " + layerKept());
+		} catch (Exception e) {
+			e.printStackTrace();
+		}
 		live = new Object[LIVE * 16];
 		for (int i = 0; i < live.length; i++)
 			live[i] = new byte[48];

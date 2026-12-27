@@ -1,4 +1,4 @@
-From d792da340b113af04623848220e320c07d10c1cc Mon Sep 17 00:00:00 2001
+From ab474e1c8a21ea373e237dab9181f3c49ed3bf9b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 17:34:16 -0600
 Subject: [PATCH] Choreographer: the app's frames come from the window's frame
@@ -135,7 +135,7 @@ index 576679a..e28c6b6 100644
  	}
  
 diff --git a/src/api-impl/android/view/Choreographer.java b/src/api-impl/android/view/Choreographer.java
-index 9e6ab5e..22fd355 100644
+index 9e6ab5e..9908a5c 100644
 --- a/src/api-impl/android/view/Choreographer.java
 +++ b/src/api-impl/android/view/Choreographer.java
 @@ -401,9 +401,92 @@ public final class Choreographer {
@@ -175,8 +175,8 @@ index 9e6ab5e..22fd355 100644
 +	@SuppressWarnings("unchecked")
 +	private static <T extends Throwable> void rethrow(Throwable t) throws T { throw (T)t; }
 +
-+	/* ATL_SKIA_ROOT_STATS=1: one line for each second with frames */
-+	private static final boolean STATS = "1".equals(System.getenv("ATL_SKIA_ROOT_STATS"));
++	/* one line for each second with frames: in extra logging (ATL_SKIA_ROOT_STATS=1), or alone with ATL_FRAME_STATS=1 */
++	private static final boolean STATS = "1".equals(System.getenv("ATL_SKIA_ROOT_STATS")) || "1".equals(System.getenv("ATL_FRAME_STATS"));
 +	private long statsStart, statsWork, statsLongest, statsGap, statsLast;
 +	private int statsFrames, statsPaints, statsLate;
 +	private String statsGc = "0", statsGcMs = "0", statsBytes = "0";
