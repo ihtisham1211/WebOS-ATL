@@ -63,6 +63,8 @@ use the assembled tree. Patch numbers specify application order.
 | 1700 | The app's own fonts, icon fonts among them; `Paint.getTextBounds()` is the drawn shape |
 | 1710 | Layout events for `ImageView`, `TextView` and `ProgressBar`; several attach listeners; overlay parents; `Space`; `android:translationX/Y` |
 | 1720 | An `ImageView` draws its image in the image's own size and the view's state; no GTK button behind an `ImageButton` |
+| 1730 | `View` scale, rotation, pivot and matrix; a view's size and place are read from `View`, not from an app's fields of the same names |
+| 1740 | `TextView` line limits and ellipsis; letter spacing, underline and strike-through in `Paint`, layouts, spans and `TextView` |
 
 ## Read or compare the source
 

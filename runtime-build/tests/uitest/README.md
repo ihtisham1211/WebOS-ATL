@@ -17,6 +17,11 @@ green on success. Run this case with the D-pad enabled, with either outline sett
 
 Use `UITEST_CASE=animations` to check animations that are reversed, moved on or end themselves while they run.
 
+Use `UITEST_CASE=transforms` to check scaled and turned views, with pivots, animations and an app's own fields of the
+same names.
+
+Use `UITEST_CASE=textlook` to check texts cut after some lines, letter spacing, and lines under and through text.
+
 Use `UITEST_CASE=hiddenviews` to check views that ask for frames while they are hidden: the window must not be drawn
 for them, and they must show their latest content once they are visible again.
 

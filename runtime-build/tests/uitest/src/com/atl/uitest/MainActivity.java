@@ -144,6 +144,15 @@ public class MainActivity extends Activity {
 			h.postDelayed(new Step(this, 99), 4500);
 			return;
 		}
+		if ("transforms".equals(System.getenv("UITEST_CASE"))) {
+			new Transforms(this).start();
+			return;
+		}
+		if ("textlook".equals(System.getenv("UITEST_CASE"))) {
+			new TextLook(this).start();
+			h.postDelayed(new Step(this, 99), 1500);
+			return;
+		}
 		if ("hiddenviews".equals(System.getenv("UITEST_CASE"))) {
 			new HiddenViews(this).start();
 			return;

@@ -18,6 +18,8 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Pictures and pages that stayed empty.** Covers that load once their place on the screen is known now appear, and pages with spacers in their layout are no longer pushed out of sight.
 - **Animated banners cost far less.** What an app draws with OpenGL inside a page is shown without copying it for every frame (drawing took 21 ms a frame, now 5), and stops when it is scrolled out of sight.
 - **Only what moves is drawn again.** In apps made with Jetpack Compose the whole screen is one view, so a moving progress bar had the whole screen drawn again, 60 times a second. Now only the area that changed is: under 1 % of the screen on a page with a song playing.
+- **Things that grow, turn and flip.** Views could not be scaled or turned: a card did not grow when it got the focus, and such animations stood still.
+- **Titles that end with an ellipsis.** Texts with a limit of lines were shown whole and pushed the page out of place. Links are underlined, old prices struck through, and letters spaced as the app asks.
 - **Memory that stays level.** Animated shapes, text and paint objects gave no memory back: a music player grew by 8 MB a minute.
 
 ## 0.2.261
