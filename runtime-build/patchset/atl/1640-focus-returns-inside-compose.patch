@@ -1,4 +1,4 @@
-From 927fd0cb51a738b36e652ca0855eb1fd6af92859 Mon Sep 17 00:00:00 2001
+From e474ac39913d236a60d31cbafaf2f20a1ef050cb Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 19:34:27 -0600
 Subject: [PATCH] DpadFocus: the focus inside a Compose view returns to where
@@ -8,9 +8,9 @@ Compose drops the focus when the focused item is rebuilt, for example a list row
 the first row again, so a remote could not go from one song to the next. The runtime now moves it back to its last place
 before the arrow is handled. OK only shows it there: it clicks nothing that had no frame.
 ---
- src/api-impl-jni/widgets/WrapperWidget.c | 25 ++++++++++
- src/api-impl/android/atl/DpadFocus.java  | 63 ++++++++++++++++++++++++
- 2 files changed, 88 insertions(+)
+ src/api-impl-jni/widgets/WrapperWidget.c | 25 +++++++++
+ src/api-impl/android/atl/DpadFocus.java  | 71 ++++++++++++++++++++++++
+ 2 files changed, 96 insertions(+)
 
 diff --git a/src/api-impl-jni/widgets/WrapperWidget.c b/src/api-impl-jni/widgets/WrapperWidget.c
 index 4eeead2..0d36510 100644
@@ -63,7 +63,7 @@ index 4eeead2..0d36510 100644
  	jobject key_event = atl_route_key(env, controller, keyval, keycode, state, ACTION_UP);
  	if (!key_event) return TRUE;
 diff --git a/src/api-impl/android/atl/DpadFocus.java b/src/api-impl/android/atl/DpadFocus.java
-index 8c65166..92fcf28 100644
+index 8c65166..60d9a55 100644
 --- a/src/api-impl/android/atl/DpadFocus.java
 +++ b/src/api-impl/android/atl/DpadFocus.java
 @@ -724,6 +724,15 @@ public final class DpadFocus {
@@ -82,7 +82,7 @@ index 8c65166..92fcf28 100644
  		if (current == null && focusNear(root, d)) {
  			confirmDownTaken = down; /* an OK only shows where the focus went: it must not click a view the user did not pick */
  			return true;
-@@ -1429,6 +1438,11 @@ public final class DpadFocus {
+@@ -1429,6 +1438,12 @@ public final class DpadFocus {
  				Rect r = innerRect(v);
  				boolean same = r == null ? innerLast == null : r.equals(innerLast);
  				innerLast = r;
@@ -90,11 +90,12 @@ index 8c65166..92fcf28 100644
 +					if (seenIn == null || seenIn.get() != v)
 +						seenIn = new java.lang.ref.WeakReference<View>(v);
 +					seen = r;
++					seenMoving = !same;
 +				}
  				innerStable = same ? Math.min(5, innerStable + 1) : 0;
  				if (!same)
  					innerShown = false;
-@@ -1443,11 +1457,60 @@ public final class DpadFocus {
+@@ -1443,11 +1458,67 @@ public final class DpadFocus {
  		}
  	};
  
@@ -103,6 +104,7 @@ index 8c65166..92fcf28 100644
 +	 * before that key is handled: with arrows from the first item to the old place, as Compose offers no other way. */
 +	private static java.lang.ref.WeakReference<View> seenIn;
 +	private static Rect seen; /* the last inner focus of seenIn */
++	private static boolean seenMoving; /* it was lost while it moved: the page slid away */
 +	private static int toward(Rect at, Rect to) { /* never LEFT: it could turn down a slider on a screen that has changed */
 +		if (at.right <= to.left)
 +			return KeyEvent.KEYCODE_DPAD_RIGHT;
@@ -119,7 +121,7 @@ index 8c65166..92fcf28 100644
 +		return down && restoreLost(v) && (okShown = ok);
 +	}
 +	private static boolean restoreLost(View v) {
-+		if (!ENABLED || current != null || v == null || seenIn == null || seenIn.get() != v || !valid(v) || innerRect(v) != null)
++		if (!ENABLED || current != null || v == null || seenIn == null || seenIn.get() != v || seenMoving || !valid(v) || innerRect(v) != null)
 +			return false;
 +		Rect to = seen;
 +		if (!v.atlGtkFocused())
@@ -138,11 +140,17 @@ index 8c65166..92fcf28 100644
 +			last = at == null ? 0 : code;
 +			at = next;
 +		}
-+		set(v, View.FOCUS_DOWN);
 +		if (traceLeft > 0)
 +			trace("lost focus of " + name(v) + " at " + to.toShortString() + " -> " + at);
++		if (at == null || !Rect.intersects(at, to)) { /* another page: from its first item, as without a place */
++			seenIn = null;
++			v.clearFocus();
++			set(null, View.FOCUS_DOWN);
++			return false;
++		}
++		set(v, View.FOCUS_DOWN);
 +		scheduleInner();
-+		return at != null;
++		return true;
 +	}
 +
  	static void set(View v, int d) {

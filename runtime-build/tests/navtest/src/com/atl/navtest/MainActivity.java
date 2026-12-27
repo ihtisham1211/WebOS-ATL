@@ -191,17 +191,19 @@ public class MainActivity extends Activity {
 		}
 	}
 
-	/** five rows with a focus of their own inside one view, as Jetpack Compose has them; OK rebuilds the row: the focus is dropped */
+	/** five rows with a focus of their own inside one view, as Jetpack Compose has them; OK rebuilds the row: the focus is dropped;
+	 *  RIGHT: another page, whose rows are elsewhere */
 	static class Rows extends View {
-		int sel = -1;
+		int sel = -1, x = 100, w = 600;
 		Rows(android.content.Context c) { super(c); setTag("rows"); setFocusable(true); setFocusableInTouchMode(true); }
 		public boolean requestFocus(int d, android.graphics.Rect from) {
 			if (isFocused()) return true;
 			if (sel < 0) sel = 0;
 			return super.requestFocus(d, from);
 		}
+		public void clearFocus() { sel = -1; super.clearFocus(); }
 		public void getFocusedRect(android.graphics.Rect r) {
-			if (sel < 0) super.getFocusedRect(r); else r.set(100, sel * 100, 700, sel * 100 + 100);
+			if (sel < 0) super.getFocusedRect(r); else r.set(x, sel * 100, x + w, sel * 100 + 100);
 		}
 		public boolean dispatchKeyEvent(KeyEvent e) {
 			int c = e.getKeyCode(), old = sel;
@@ -212,6 +214,7 @@ public class MainActivity extends Activity {
 				if (!down) { log("click row " + sel); sel = -1; clearFocus(); }
 				return true;
 			}
+			else if (c == KeyEvent.KEYCODE_DPAD_RIGHT && down) { sel = -1; x = 705; w = 90; clearFocus(); return true; }
 			return sel != old;
 		}
 	}

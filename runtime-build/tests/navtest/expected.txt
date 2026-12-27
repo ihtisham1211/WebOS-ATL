@@ -401,3 +401,7 @@ K 116
 K 36
 NT click row 3
 K 116
+K 114
+K 116
+K 36
+NT click row 0
