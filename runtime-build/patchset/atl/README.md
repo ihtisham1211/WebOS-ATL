@@ -55,6 +55,7 @@ use the assembled tree. Patch numbers specify application order.
 | 1620 | A layer recorded with Skia says that it is valid: Compose no longer records the whole screen for every frame |
 | 1630 | Two frames a second behind the TV's screen saver or with the picture off (rooted TV, launcher's root helper) |
 | 1640 | The focus inside a Compose view returns to where it was lost: song after song in a list with the remote |
+| 1650 | Transforming a path no longer leaks memory; `transform(matrix, out)` writes `out` |
 
 ## Read or compare the source
 
