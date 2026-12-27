@@ -5,8 +5,6 @@ Release notes: the section of a version is the text of its GitHub release.
 ## Unreleased
 
 - **Game controllers work in apps.** Controllers connected to the TV by USB or Bluetooth reach apps as on Android, several at once, with sticks, triggers and rumble, and can be plugged in while an app runs. In apps that do not know controllers, the stick and D-pad move the focus, A is OK and B is back. A TV can keep its input devices from apps (an OLED83C6 does): there they need root, see below. Not tried with a real controller yet.
-- **The remote reaches more of the screen.** Text fields, check boxes, switches, sliders and drop-down lists take the focus, sliders move with LEFT and RIGHT, and a drop-down list opens with OK. When the focused item disappears, the focus stays at its place instead of going back to the start. Lists are entered at the top, not some rows down.
-- **The next video no longer stays black.** A video opened within seconds of another one, with a different kind of sound (44.1 kHz, mono) or none, had sound but no picture. HDR video after SDR video of the same size was shown without its HDR data, and a TV that refused the player's sound setup late showed nothing: it now uses the TV's other decoder. After a gap in the sound, the next video could also start up to a second out of step.
 - **Apps learn what the TV has.** The volume was always reported as 0, which some players take for muted. USB devices, the sound output and the system's features are listed, and sensors a TV does not have are reported as missing. An app's page has a switch for a microphone (off by default).
 - **No screen saver over games and slide shows.** Apps that ask for the screen to stay on now get it, also with hardware video turned off.
 - **Apps notice the network.** Android TV apps learn that a TV is on its cable, and all apps are told when the network goes away and comes back. Before, an app that started offline stayed offline.
@@ -15,6 +13,22 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Rooted TVs: more hardware and speed.** When Homebrew Channel runs as root, each app gets a small root helper while it is open. It opens game controllers the TV keeps from apps, gives the app a higher priority, and asks the TV to keep its processor and graphics chip at full speed. Seen working on an OLED83C6 (webOS 11.2), whose graphics chip has no such setting; controllers and USB devices are not tried on a TV yet. With **USB devices** turned on for an app (off by default), the app can also talk to USB devices such as serial adapters. USB drives stay out of reach. TVs without root work as before.
 - **Messages an app asks to get back arrive.** `PendingIntent.send` with a result did nothing; it now sends.
 - **A video the TV refuses no longer ends hardware video.** When the TV refused a video's sound or its Dolby Vision, the second try closed the video helper. The video now plays without them.
+- **Smoother music players.** The window's drawing no longer copies every layer for each frame, and on TVs with 2 GB of memory or more apps are compiled ahead when they are installed, so the first half minute no longer stutters.
+- **Memory that stays level.** Animated shapes, text and paint objects gave no memory back: a music player grew by 8 MB a minute.
+
+## 0.2.261
+
+- **webOS 7 with a PowerVR graphics chip.** Apps closed with their first picture there. They should now stay open.
+- **webOS 3.** On some TVs only the start picture came and then everything closed. ATL WebOS and its apps should now start there, and secure connections work. With hardware video switched on, the sound now plays through the app's own output. webOS 3 is still not officially supported, so reports from such TVs help.
+- **webOS 4.5: apps made of web pages.** They found no usable web engine on that version and now open.
+- **Videos.** A video opened right after another one with a different kind of sound had no picture. It now plays. A video without sound starts at once and loses fewer frames in its first seconds.
+- **Smoother apps.** Apps made with Jetpack Compose drew their whole screen again for every frame. They now draw only what changed, in step with the screen.
+- **Remote control.** Text fields, switches, sliders and drop-down lists can be reached and used with the arrow keys and OK, and the focus stays in its place when the selected item goes away.
+- **Music players.** Fixed a crash when a song starts, a leak with every song, and prepared songs that played silently.
+- **Fewer apps that wait for ever or close by themselves.** An app whose ads cannot load goes on to the video, and small memory errors that Android forgives no longer end an app.
+- **Secure connections.** Fewer servers are refused, because their certificates are checked as on Android.
+- **Less memory and faster installs.** An app's icon no longer stays in memory while the app runs, and apps with large resource files are read much faster.
+
 ## 0.2.260
 
 - **A smaller download, and more free storage.** The package is about 10 MB smaller, on the TV too. Apps you install from now on take less room as well, because their code is stored once instead of twice: about a fifth less over the apps we tried. For an app you already have, install its APK again.

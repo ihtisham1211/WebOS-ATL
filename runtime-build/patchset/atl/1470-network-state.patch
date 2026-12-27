@@ -7,17 +7,16 @@ Subject: [PATCH] Network: the cable is Ethernet, and apps learn when it goes
 A TV on its cable was reported as on Wi-Fi (Android TV apps are now told Ethernet; apps made for phones still Wi-Fi),
 and one on Wi-Fi as having Wi-Fi off. Network callbacks and CONNECTIVITY_CHANGE came once, when registered: an app
 started offline stayed offline, and one that lost its network was not told. The default route is now looked at every
-3 s while anything listens. getActiveNetwork() is null offline, the interface name and the address are the real ones.
+3 s while anything listens. getActiveNetwork() is null offline, the address is the real one.
 Without an IPv4 default route the IPv6 one counts. Each callback hears of a state once; receivers in the manifest get no
 CONNECTIVITY_CHANGE, as on Android 7+.
 ---
  src/api-impl/android/content/Context.java     |  69 +++---
  .../android/net/ConnectivityManager.java      | 203 +++++++++++++++---
- src/api-impl/android/net/LinkProperties.java  |   3 +-
  src/api-impl/android/net/NetworkInfo.java     |   8 +-
  src/api-impl/android/net/wifi/WifiInfo.java   |   2 +-
  .../android/net/wifi/WifiManager.java         |  51 +++--
- 6 files changed, 251 insertions(+), 85 deletions(-)
+ 5 files changed, 249 insertions(+), 84 deletions(-)
 
 diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
 index d4a0668..7bd9e19 100644
@@ -377,20 +376,6 @@ index 03f8496..b538b87 100644
  		if (handler != null) {
  			handler.post(deliver);
  			return;
-diff --git a/src/api-impl/android/net/LinkProperties.java b/src/api-impl/android/net/LinkProperties.java
-index 796d619..74be235 100644
---- a/src/api-impl/android/net/LinkProperties.java
-+++ b/src/api-impl/android/net/LinkProperties.java
-@@ -10,7 +10,8 @@ public class LinkProperties {
- 	public LinkProperties() {}
- 
- 	public String getInterfaceName() {
--		return "eth0";
-+		String i = ConnectivityManager.iface();
-+		return i == null ? "eth0" : i;
- 	}
- 
- 	public List getLinkAddresses() {
 diff --git a/src/api-impl/android/net/NetworkInfo.java b/src/api-impl/android/net/NetworkInfo.java
 index 5dfa81b..324f1c8 100644
 --- a/src/api-impl/android/net/NetworkInfo.java

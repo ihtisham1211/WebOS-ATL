@@ -1,6 +1,6 @@
-From e99520134f81bb70a7a08cab24d41bba230b01a8 Mon Sep 17 00:00:00 2001
+From f786ee4b178dc2df4710d523ef941642e30da9c0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 24 Dec 2026 16:30:38 -0600
+Date: Sun, 27 Dec 2026 12:21:12 -0600
 Subject: [PATCH] USB devices on a rooted TV, opened by the launcher's root
  helper
 
@@ -9,25 +9,22 @@ a helper as root (native/atlvdec/rootd.c, $ATL_ROOTD); what open() refuses is as
 descriptor. Game controllers use it, and UsbManager when the user turned "USB devices" on for the app ($ATL_USB):
 openDevice, control, bulk and interrupt transfers, queued requests, interfaces and configurations from the device's
 descriptors. Without root or the setting an app is told what it was told before: no permission.
-
-PendingIntent.send(context, code, intent) did nothing; it sends now, with the sender's extras (the USB permission).
 ---
  meson.build                                   |   1 +
  src/api-impl-jni/android_atl_AtlGamepads.c    |   6 +-
  src/api-impl-jni/android_hardware_usb.c       | 169 ++++++++++++++++++
  src/api-impl-jni/device_open.h                |   5 +
- src/api-impl/android/app/PendingIntent.java   |   9 +-
  .../android/content/pm/PackageManager.java    |   2 +
  .../hardware/usb/UsbConfiguration.java        |  24 +++
  .../android/hardware/usb/UsbConstants.java    |  15 ++
- .../android/hardware/usb/UsbDevice.java       |  48 +++--
+ .../android/hardware/usb/UsbDevice.java       |  45 ++++-
  .../hardware/usb/UsbDeviceConnection.java     | 114 +++++++++++-
  .../android/hardware/usb/UsbEndpoint.java     |  22 +++
  .../android/hardware/usb/UsbInterface.java    |  24 +--
- .../android/hardware/usb/UsbManager.java      |  40 ++++-
+ .../android/hardware/usb/UsbManager.java      |  37 +++-
  .../android/hardware/usb/UsbRequest.java      |  79 ++++++++
  src/api-impl/meson.build                      |   4 +
- 15 files changed, 529 insertions(+), 33 deletions(-)
+ 14 files changed, 517 insertions(+), 30 deletions(-)
  create mode 100644 src/api-impl-jni/android_hardware_usb.c
  create mode 100644 src/api-impl-jni/device_open.h
  create mode 100644 src/api-impl/android/hardware/usb/UsbConfiguration.java
@@ -259,28 +256,6 @@ index 0000000..dcfdc1e
 +/* open(path, O_RDWR), and on a rooted TV what the app's user may not open itself, through the launcher's root helper
 + * ($ATL_ROOTD, native/atlvdec/rootd.c); -errno when neither works */
 +int atl_device_open(const char *path);
-diff --git a/src/api-impl/android/app/PendingIntent.java b/src/api-impl/android/app/PendingIntent.java
-index 77a9270..ec2f92a 100644
---- a/src/api-impl/android/app/PendingIntent.java
-+++ b/src/api-impl/android/app/PendingIntent.java
-@@ -27,9 +27,16 @@ public class PendingIntent implements Parcelable {
- 		return null;
- 	}
- 
--	public void send(Context context, int code, Intent intent) {}
-+	/* fillIn: what the sender adds (a result) */
-+	public void send(Context context, int code, Intent fillIn) {
-+		send(fillIn == null ? intent : new Intent(intent).putExtras(fillIn));
-+	}
- 
- 	public void send() {
-+		send(intent);
-+	}
-+
-+	private void send(Intent intent) {
- 		Context context = ATLLoadedApp.getPrimaryApplication().getApplication();
- 		if (type == 0) { // type Activity
- 			context.startActivity(intent);
 diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
 index ece7216..8ae2cc5 100644
 --- a/src/api-impl/android/content/pm/PackageManager.java
@@ -346,20 +321,11 @@ index 0000000..62bd149
 +	public static final int USB_INTERFACE_SUBCLASS_BOOT = 1, USB_SUBCLASS_VENDOR_SPEC = 0xff;
 +}
 diff --git a/src/api-impl/android/hardware/usb/UsbDevice.java b/src/api-impl/android/hardware/usb/UsbDevice.java
-index ea18c20..ebf6b4c 100644
+index 5a154ed..ebf6b4c 100644
 --- a/src/api-impl/android/hardware/usb/UsbDevice.java
 +++ b/src/api-impl/android/hardware/usb/UsbDevice.java
-@@ -1,14 +1,16 @@
- package android.hardware.usb;
- 
-+import android.os.Parcelable;
- import java.io.File;
- import java.util.ArrayList;
- import java.util.List;
- 
- /* a USB device plugged into the TV, as sysfs describes it */
--public class UsbDevice {
-+public class UsbDevice implements Parcelable {
+@@ -9,7 +9,8 @@ import java.util.List;
+ public class UsbDevice implements Parcelable {
  	private final String name, manufacturer, product, serial, version;
  	private final int id, vendorId, productId, deviceClass, subclass, protocol;
 -	private final List<UsbInterface> interfaces = new ArrayList<>();
@@ -368,7 +334,7 @@ index ea18c20..ebf6b4c 100644
  
  	UsbDevice(File dir) {
  		int bus = UsbManager.number(dir, "busnum", 10), dev = UsbManager.number(dir, "devnum", 10);
-@@ -24,12 +26,20 @@ public class UsbDevice {
+@@ -25,12 +26,20 @@ public class UsbDevice implements Parcelable {
  		serial = UsbManager.line(dir, "serial");
  		String v = UsbManager.line(dir, "version");
  		version = v == null ? "" : v.trim();
@@ -395,7 +361,7 @@ index ea18c20..ebf6b4c 100644
  		}
  	}
  
-@@ -44,8 +54,26 @@ public class UsbDevice {
+@@ -45,8 +54,26 @@ public class UsbDevice implements Parcelable {
  	public String getProductName() { return product; }
  	public String getSerialNumber() { return serial; }
  	public String getVersion() { return version; }
@@ -620,14 +586,13 @@ index cb13d98..a92cbc5 100644
 +	public UsbEndpoint getEndpoint(int index) { return endpoints.get(index); }
  }
 diff --git a/src/api-impl/android/hardware/usb/UsbManager.java b/src/api-impl/android/hardware/usb/UsbManager.java
-index e2ab455..c22958e 100644
+index 909728d..c22958e 100644
 --- a/src/api-impl/android/hardware/usb/UsbManager.java
 +++ b/src/api-impl/android/hardware/usb/UsbManager.java
-@@ -1,16 +1,20 @@
- package android.hardware.usb;
+@@ -2,16 +2,19 @@ package android.hardware.usb;
  
  import android.app.PendingIntent;
-+import android.content.Intent;
+ import android.content.Intent;
 +import android.util.Slog;
  import java.io.BufferedReader;
  import java.io.File;
@@ -647,7 +612,7 @@ index e2ab455..c22958e 100644
  public class UsbManager {
  	public static final String ACTION_USB_DEVICE_ATTACHED = "android.hardware.usb.action.USB_DEVICE_ATTACHED";
  	public static final String ACTION_USB_DEVICE_DETACHED = "android.hardware.usb.action.USB_DEVICE_DETACHED";
-@@ -31,7 +35,7 @@ public class UsbManager {
+@@ -32,7 +35,7 @@ public class UsbManager {
  				if (number(dir, "bDeviceClass", 16) == 9) /* hubs: Android leaves them out too */
  					continue;
  				UsbDevice d = new UsbDevice(dir);
@@ -656,7 +621,7 @@ index e2ab455..c22958e 100644
  					list.put(d.getDeviceName(), d);
  			} catch (IOException e) {
  				/* unplugged meanwhile */
-@@ -44,17 +48,27 @@ public class UsbManager {
+@@ -45,8 +48,13 @@ public class UsbManager {
  		return null; /* AOSP: null when there is none */
  	}
  
@@ -671,9 +636,7 @@ index e2ab455..c22958e 100644
  	}
  
  	public void requestPermission(UsbDevice device, PendingIntent pi) {
- 		if (pi != null)
--			pi.send(); /* without EXTRA_PERMISSION_GRANTED: refused */
-+			pi.send(null, 0, new Intent().putExtra(EXTRA_DEVICE, device).putExtra(EXTRA_PERMISSION_GRANTED, hasPermission(device)));
+@@ -55,7 +63,12 @@ public class UsbManager {
  	}
  
  	public UsbDeviceConnection openDevice(UsbDevice device) {
@@ -687,7 +650,7 @@ index e2ab455..c22958e 100644
  	}
  
  	static String line(File dir, String file) {
-@@ -65,6 +79,18 @@ public class UsbManager {
+@@ -66,6 +79,18 @@ public class UsbManager {
  		}
  	}
  
@@ -792,7 +755,7 @@ index 0000000..e0af9bc
 +	}
 +}
 diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
-index ccc7707..024da0a 100644
+index e74c175..25ec62d 100644
 --- a/src/api-impl/meson.build
 +++ b/src/api-impl/meson.build
 @@ -380,10 +380,14 @@ srcs = [
@@ -810,3 +773,6 @@ index ccc7707..024da0a 100644
  	'android/inputmethodservice/AbstractInputMethodService.java',
  	'android/inputmethodservice/InputMethodService.java',
  	'android/location/Address.java',
+-- 
+2.56.0
+

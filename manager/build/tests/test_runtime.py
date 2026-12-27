@@ -22,7 +22,21 @@ with tempfile.TemporaryDirectory() as td:
     boot.write_bytes(original)
     (root / "atl/link").symlink_to(boot)
     (root / "atl/empty").touch()
+    waiting = [root / "atl/sys/lib" / name for name in runtime.WAITING]
+    waiting[0].parent.mkdir(parents=True)
+    for path in waiting:
+        path.write_bytes(b"\n\0\0/dev/random\0/dev/urandom\0\0")
+    gtk = waiting[0].with_name("libgtk-4.so.1")
+    gtk.write_bytes(b"modifiers\0\0" + runtime.EXPORT + b"\0EGL_KHR")
     runtime.prepare(root)
+    assert gtk.read_bytes() == b"modifiers\0\0\0EGL_NONE_image_dma_buf_export\0\0EGL_KHR"
+    for path in waiting:
+        assert path.read_bytes() == b"\n\0\0/dev/null\0\0\0/dev/urandom\0\0"
+    try:
+        runtime.skip_random_wait(waiting[0].parent)
+        raise AssertionError("a library without the text must stop the build")
+    except ValueError:
+        pass
     assert library.read_bytes() == original.replace(b"/tmp/atl32", b"/tmp/atlnr")
     assert boot.read_bytes() == original
     assert (root / "atl/link").is_symlink()
@@ -34,7 +48,6 @@ with tempfile.TemporaryDirectory() as td:
     prefix = root / "prefix"
     launcher.write_text(runtime.launcher(prefix))
     loader = root / "atl/sys/lib/ld-linux.so.3"
-    loader.parent.mkdir(parents=True)
     loader.write_text("""#!/bin/sh
 case "$*" in
   *atlglprobe)

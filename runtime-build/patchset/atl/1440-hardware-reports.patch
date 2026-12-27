@@ -4,25 +4,28 @@ Date: Thu, 24 Dec 2026 12:51:09 -0600
 Subject: [PATCH] Apps are told what hardware the TV has
 
 USB devices are listed from sysfs (webOS keeps /dev/bus/usb from apps, so opening one is refused as on Android).
+PendingIntent.send(context, code, intent) did nothing; it sends now, with the sender's extras: the answer about a USB
+permission names the device.
 AudioManager lists the output with the encodings it takes, reports 48 kHz, and its volume is what the app set: it was
 always 0, which players take for muted. Sensors a TV does not have are null instead of one that never reports.
 getSystemAvailableFeatures() lists what hasSystemFeature() answers. AudioRecord without a microphone says so: read()
 divided by zero, and a real microphone (ATL_UGLY_ENABLE_MICROPHONE) can be read into bytes too.
 ---
  .../audio/android_media_AudioManager.c        |  2 +
+ src/api-impl/android/app/PendingIntent.java   |  9 ++-
  src/api-impl/android/atl/ATLTv.java           |  3 +-
  .../android/content/pm/PackageManager.java    | 19 ++++-
  .../android/hardware/SensorManager.java       |  9 ++-
  .../android/hardware/usb/UsbAccessory.java    |  5 ++
- .../android/hardware/usb/UsbDevice.java       | 64 +++++++++++++++++
+ .../android/hardware/usb/UsbDevice.java       | 65 +++++++++++++++++
  .../hardware/usb/UsbDeviceConnection.java     |  8 +++
  .../android/hardware/usb/UsbInterface.java    | 25 +++++++
- .../android/hardware/usb/UsbManager.java      | 71 ++++++++++++++++++-
+ .../android/hardware/usb/UsbManager.java      | 72 ++++++++++++++++++-
  .../android/media/AudioDeviceInfo.java        | 63 +++++++++++++++-
  src/api-impl/android/media/AudioManager.java  | 26 +++++--
  src/api-impl/android/media/AudioRecord.java   | 24 ++++++-
  src/api-impl/meson.build                      |  4 ++
- 13 files changed, 309 insertions(+), 14 deletions(-)
+ 14 files changed, 319 insertions(+), 15 deletions(-)
  create mode 100644 src/api-impl/android/hardware/usb/UsbAccessory.java
  create mode 100644 src/api-impl/android/hardware/usb/UsbDevice.java
  create mode 100644 src/api-impl/android/hardware/usb/UsbDeviceConnection.java
@@ -41,6 +44,28 @@ index d0e27de..919d05b 100644
  		return;
  	}
  
+diff --git a/src/api-impl/android/app/PendingIntent.java b/src/api-impl/android/app/PendingIntent.java
+index 77a9270..ec2f92a 100644
+--- a/src/api-impl/android/app/PendingIntent.java
++++ b/src/api-impl/android/app/PendingIntent.java
+@@ -27,9 +27,16 @@ public class PendingIntent implements Parcelable {
+ 		return null;
+ 	}
+ 
+-	public void send(Context context, int code, Intent intent) {}
++	/* fillIn: what the sender adds (a result) */
++	public void send(Context context, int code, Intent fillIn) {
++		send(fillIn == null ? intent : new Intent(intent).putExtras(fillIn));
++	}
+ 
+ 	public void send() {
++		send(intent);
++	}
++
++	private void send(Intent intent) {
+ 		Context context = ATLLoadedApp.getPrimaryApplication().getApplication();
+ 		if (type == 0) { // type Activity
+ 			context.startActivity(intent);
 diff --git a/src/api-impl/android/atl/ATLTv.java b/src/api-impl/android/atl/ATLTv.java
 index d7b8634..438c0f0 100644
 --- a/src/api-impl/android/atl/ATLTv.java
@@ -142,15 +167,16 @@ new file mode 100644
 index 0000000..ea18c20
 --- /dev/null
 +++ b/src/api-impl/android/hardware/usb/UsbDevice.java
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,65 @@
 +package android.hardware.usb;
 +
++import android.os.Parcelable;
 +import java.io.File;
 +import java.util.ArrayList;
 +import java.util.List;
 +
 +/* a USB device plugged into the TV, as sysfs describes it */
-+public class UsbDevice {
++public class UsbDevice implements Parcelable {
 +	private final String name, manufacturer, product, serial, version;
 +	private final int id, vendorId, productId, deviceClass, subclass, protocol;
 +	private final List<UsbInterface> interfaces = new ArrayList<>();
@@ -256,10 +282,11 @@ diff --git a/src/api-impl/android/hardware/usb/UsbManager.java b/src/api-impl/an
 index 0441cc5..e2ab455 100644
 --- a/src/api-impl/android/hardware/usb/UsbManager.java
 +++ b/src/api-impl/android/hardware/usb/UsbManager.java
-@@ -1,9 +1,76 @@
+@@ -1,9 +1,77 @@
  package android.hardware.usb;
  
 +import android.app.PendingIntent;
++import android.content.Intent;
 +import java.io.BufferedReader;
 +import java.io.File;
 +import java.io.FileReader;
@@ -311,7 +338,7 @@ index 0441cc5..e2ab455 100644
 +
 +	public void requestPermission(UsbDevice device, PendingIntent pi) {
 +		if (pi != null)
-+			pi.send(); /* without EXTRA_PERMISSION_GRANTED: refused */
++			pi.send(null, 0, new Intent().putExtra(EXTRA_DEVICE, device).putExtra(EXTRA_PERMISSION_GRANTED, hasPermission(device)));
 +	}
 +
 +	public UsbDeviceConnection openDevice(UsbDevice device) {
