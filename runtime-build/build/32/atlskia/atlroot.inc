@@ -1110,6 +1110,20 @@ struct Damage {
 	std::vector<SkIRect> areas; /* device pixels, apart from each other */
 	SkIRect window;
 	bool live = false; /* live content changed since the older frame */
+	unsigned long epoch = 0; /* the buffer's: which nodes' notes about the older frame (AtlNode::shown) are about this buffer */
+	unsigned long walk = 0;  /* this comparison */
+	float light = 0; /* where the shadows' light is: over the middle of the window */
+	bool fresh = false; /* everything is new: only the nodes' notes are taken */
+	bool lost = false;  /* some could not be: none counts for the next frame */
+
+	void add(SkRect d)
+	{
+		if (d.isEmpty())
+			return;
+		d.outset(DAMAGE_EDGE, DAMAGE_EDGE);
+		if (d.intersect(SkRect::Make(window)))
+			add(d.roundOut());
+	}
 
 	void add(const SkM44 &m, const SkRect &clip, const SkRect &b)
 	{
@@ -1183,10 +1197,177 @@ SkRect clip_of(const SkM44 &m, const SkRect &clip, const GRect *r)
 	return d.intersect(clip) ? d : SkRect::MakeEmpty();
 }
 
+/* ---- the same inside views' recordings, whose render nodes change without their parents being recorded again (as
+ * Android's HWUI does it, but down to single operations: an app whose whole screen is one view, Jetpack Compose, moves a
+ * slider in the same recording as everything around it). Each node notes what the window shows of it. ---- */
+
+SkRect rec_new(Damage &d, Recording *r, const SkMatrix &m, const SkRect &clip);
+SkRect rec_diff(Damage &d, Recording *a, Recording *b, const SkMatrix &m, const SkRect &clip);
+
+/* the area of the node's shadow, which no clip of its own cuts */
+SkRect shadow_area(Damage &d, AtlNode *n, const SkMatrix &m, const SkRect &clip)
+{
+	SkPath ol;
+	float dp = n->f[NP_DENSITY] > 0 ? n->f[NP_DENSITY] : 1;
+	SkRect b;
+	if (!(n->flags & NF_SHADOW) || !(n->f[NP_Z] > 0) || !n->outline(&ol) || ol.isEmpty())
+		return SkRect::MakeEmpty();
+	if (!SkShadowUtils::GetLocalBounds(m, ol, SkPoint3::Make(0, 0, n->f[NP_Z]), SkPoint3::Make(d.light, 0, 500 * dp),
+	                                   800 * dp, SkShadowFlags::kTransparentOccluder_ShadowFlag, &b))
+		return clip;
+	return both(m.mapRect(b), clip);
+}
+
+SkRect node_clip(AtlNode *n, const SkMatrix &m, const SkRect &clip)
+{
+	SkRect c = n->cut();
+	if (n->layer)
+		c = both(c, SkRect::MakeWH(n->f[NP_W], n->f[NP_H]));
+	return both(clip, m.mapRect(c).makeOutset(1, 1));
+}
+
+bool node_seen(Damage &d, AtlNode *n)
+{
+	if (n->walk == d.walk)
+		return true;
+	n->old = n->epoch == d.epoch ? n->dev : SkRect::Make(d.window);
+	n->walk = d.walk;
+	return false;
+}
+
+/* a node that was not there, or looks different: its area now */
+SkRect node_new(Damage &d, AtlNode *n, SkMatrix m, const SkRect &clip)
+{
+	if (!node_seen(d, n))
+		n->dev = SkRect::MakeEmpty();
+	n->epoch = d.epoch;
+	n->keep();
+	if (!n->content || !(n->f[NP_ALPHA] > 0) || clip.isEmpty())
+		return SkRect::MakeEmpty();
+	m.preConcat(n->matrix());
+	SkRect b = shadow_area(d, n, m, clip);
+	b.join(rec_new(d, Recording::of(n->content.get()), m, node_clip(n, m, clip)));
+	n->dev.join(b); /* drawn twice in a window: both places */
+	return b;
+}
+
+/* a node in the same place of the same recording as in the last frame */
+SkRect node_diff(Damage &d, AtlNode *n, const SkMatrix &m, const SkRect &clip)
+{
+	if (clip.isEmpty())
+		return clip;
+	bool known = n->epoch == d.epoch && n->walk != d.walk;
+	if (!known || !n->same_props()) {
+		SkRect b = node_new(d, n, m, clip);
+		d.add(n->old);
+		d.add(n->dev);
+		return b;
+	}
+	node_seen(d, n);
+	if (!n->content || !(n->f[NP_ALPHA] > 0)) {
+		n->shown.content = n->content;
+		return SkRect::MakeEmpty();
+	}
+	SkMatrix in = SkMatrix::Concat(m, n->matrix());
+	SkRect b = shadow_area(d, n, in, clip);
+	sk_sp<SkDrawable> last = n->shown.content;
+	n->shown.content = n->content;
+	b.join(rec_diff(d, Recording::of(last.get()), Recording::of(n->content.get()), in, node_clip(n, in, clip)));
+	return n->dev = b;
+}
+
+SkRect kid_new(Damage &d, Recording *r, int i, const SkMatrix &m, const SkRect &clip)
+{
+	const Recording::Kid &k = r->kids[r->ops[i].kid];
+	SkRect c = both(clip, m.mapRect(r->bounds[i]));
+	AtlNode *n = AtlNode::of(k.d);
+	/* a blur brings in what lies outside of its clip */
+	SkRect b = n ? node_new(d, n, SkMatrix::Concat(m, k.m), k.filtered ? EVERYWHERE : c) : c;
+	return k.filtered ? c : b;
+}
+
+SkRect kid_diff(Damage &d, Recording *r, int i, const SkMatrix &m, const SkRect &clip)
+{
+	const Recording::Kid &k = r->kids[r->ops[i].kid];
+	SkRect c = both(clip, m.mapRect(r->bounds[i]));
+	AtlNode *n = AtlNode::of(k.d);
+	if (!n) { /* a video view's mark: it changes without notice */
+		c = both(c, SkMatrix::Concat(m, k.m).mapRect(k.d->getBounds()));
+		d.add(c);
+		return c;
+	}
+	if (!k.filtered)
+		return node_diff(d, n, SkMatrix::Concat(m, k.m), c);
+	Damage in = d;
+	in.areas.clear();
+	in.window = EVERYWHERE.roundOut();
+	node_diff(in, n, SkMatrix::Concat(m, k.m), EVERYWHERE);
+	if (!in.areas.empty())
+		d.add(c);
+	return c;
+}
+
+SkRect rec_new(Damage &d, Recording *r, const SkMatrix &m, const SkRect &clip)
+{
+	SkRect b = both(m.mapRect(r->own), clip);
+	for (int i = 0, n = r->kids.empty() ? 0 : (int)r->ops.size(); i < n; i++)
+		if (r->ops[i].kid >= 0)
+			b.join(kid_new(d, r, i, m, clip));
+	return b;
+}
+
+SkRect rec_diff(Damage &d, Recording *a, Recording *b, const SkMatrix &m, const SkRect &clip)
+{
+	SkRect area = both(m.mapRect(b->own), clip);
+	auto same = [&](int j) {
+		if (b->ops[j].kid >= 0)
+			area.join(kid_diff(d, b, j, m, clip));
+	};
+	int na = (int)a->ops.size(), nb = (int)b->ops.size(), head = 0, tail = 0;
+	if (a == b) {
+		if (!b->kids.empty())
+			for (int j = 0; j < nb; j++)
+				same(j);
+		return area;
+	}
+	/* What draws the same in the same place in both needs nothing. Else both its old and its new area are drawn again;
+	 * an operation that changes others (a clip, a move) has the area of all it changes. */
+	while (head < na && head < nb && same_op(*a, head, *b, head))
+		same(head++);
+	while (tail < na - head && tail < nb - head && same_op(*a, na - 1 - tail, *b, nb - 1 - tail))
+		same(nb - 1 - tail++);
+	for (int i = head; i < na - tail || i < nb - tail; i++) {
+		if (na == nb && same_op(*a, i, *b, i)) {
+			same(i);
+			continue;
+		}
+		if (i < na - tail) {
+			const Recording::Op &o = a->ops[i];
+			AtlNode *n = o.kid >= 0 && !a->kids[o.kid].filtered ? AtlNode::of(a->kids[o.kid].d) : nullptr;
+			if (n)
+				d.add(n->walk == d.walk ? n->old : n->epoch == d.epoch ? n->dev : SkRect::Make(d.window));
+			else
+				d.add(both(m.mapRect(a->bounds[i]), clip));
+		}
+		if (i < nb - tail) {
+			SkRect at = both(m.mapRect(b->bounds[i]), clip);
+			if (b->ops[i].kid >= 0)
+				area.join(at = kid_new(d, b, i, m, clip));
+			d.add(at);
+		}
+	}
+	return area;
+}
+
+Recording *recording_of(P texture)
+{
+	return Recording::of((SkDrawable *)gsk.get_qdata(texture, gsk.q_pic));
+}
+
 /* the same node in both frames: only live content in it can have changed */
 void damage_same(Damage &d, const SkM44 &m, const SkRect &clip, P n)
 {
-	if (!n || !d.live || clip.isEmpty())
+	if (!n || (!d.live && !d.fresh) || clip.isEmpty())
 		return;
 	switch (gsk.type(n)) {
 	case N_CONTAINER:
@@ -1211,16 +1392,40 @@ void damage_same(Damage &d, const SkM44 &m, const SkRect &clip, P n)
 	case N_SUBSURFACE:
 		damage_same(d, m, clip, gsk.sub_child(n));
 		break;
-	case N_TEXTURE:
-		if (gsk.get_qdata(gsk.tex(n), gsk.q_live))
+	case N_TEXTURE: {
+		if (!gsk.get_qdata(gsk.tex(n), gsk.q_live))
+			break;
+		GRect r;
+		gsk.bounds(n, &r);
+		Recording *rec = recording_of(gsk.tex(n));
+		if (rec && d.fresh)
+			rec_new(d, rec, m.asM33(), clip_of(m, clip, &r));
+		else if (rec)
+			rec_diff(d, rec, rec, m.asM33(), clip_of(m, clip, &r));
+		else if (d.fresh)
+			d.lost = true;
+		else
 			d.add(m, clip, n);
 		break;
+	}
 	case N_COLOR: case N_LINEAR: case N_REP_LINEAR: case N_RADIAL: case N_REP_RADIAL: case N_CONIC: case N_BORDER:
 	case N_INSET: case N_OUTSET: case N_TEXT: case N_CAIRO: case N_TEXTURE_SCALE:
 		break;
 	default: /* effects: what is live in them is not looked for */
-		d.add(m, clip, n);
+		if (d.fresh)
+			d.lost = true;
+		else
+			d.add(m, clip, n);
 	}
+}
+
+/* a node that is new in the window */
+void damage_new(Damage &d, const SkM44 &m, const SkRect &clip, P n)
+{
+	d.add(m, clip, n);
+	d.fresh = true;
+	damage_same(d, m, clip, n);
+	d.fresh = false;
 }
 
 void damage(Damage &d, const SkM44 &m, const SkRect &clip, P a, P b)
@@ -1249,7 +1454,7 @@ void damage(Damage &d, const SkM44 &m, const SkRect &clip, P a, P b)
 			for (unsigned i = head; i < na - tail; i++)
 				d.add(m, clip, gsk.cont_child(a, i));
 			for (unsigned i = head; i < nb - tail; i++)
-				d.add(m, clip, gsk.cont_child(b, i));
+				damage_new(d, m, clip, gsk.cont_child(b, i));
 			return;
 		}
 		case N_TRANSFORM: {
@@ -1296,8 +1501,15 @@ void damage(Damage &d, const SkM44 &m, const SkRect &clip, P a, P b)
 			GRect ra, rb;
 			gsk.bounds(a, &ra);
 			gsk.bounds(b, &rb);
-			if (gsk.tex(a) != gsk.tex(b) || memcmp(&ra, &rb, sizeof ra))
+			if (memcmp(&ra, &rb, sizeof ra))
 				break;
+			if (gsk.tex(a) != gsk.tex(b)) {
+				Recording *pa = recording_of(gsk.tex(a)), *pb = recording_of(gsk.tex(b));
+				if (!pa || !pb)
+					break;
+				rec_diff(d, pa, pb, m.asM33(), clip_of(m, clip, &rb));
+				return;
+			}
 			damage_same(d, m, clip, b);
 			return;
 		}
@@ -1306,7 +1518,7 @@ void damage(Damage &d, const SkM44 &m, const SkRect &clip, P a, P b)
 	if (a)
 		d.add(m, clip, a);
 	if (b)
-		d.add(m, clip, b);
+		damage_new(d, m, clip, b);
 }
 
 /* ---- the window's surface ---- */
@@ -1327,6 +1539,7 @@ struct RootBuf {
 	/* what its pixels show: the window's node (a reference) and the state of live content then; no node: all is drawn */
 	P shown = nullptr;
 	unsigned long live = 0;
+	unsigned long epoch = 0; /* the nodes' notes (AtlNode::shown) with this number are about its pixels */
 	/* the texture GTK got of it last (a reference) and its format: the next one tells GTK where it differs, so GTK and
 	 * the compositor redraw no more than that either. Only with one buffer: with more, each has frames of its own. */
 	P tex = nullptr;
@@ -1649,7 +1862,7 @@ void root_check(SkSurface *shown, P node, int scale, const std::vector<SkIRect> 
 	if (!shown->readPixels(info, a.data(), w * 4, 0, 0) || !s->readPixels(info, b.data(), w * 4, 0, 0))
 		return;
 	SkIRect at = SkIRect::MakeEmpty();
-	unsigned long n = 0;
+	unsigned long n = 0, missed = 0; /* missed: outside of what was drawn again */
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++) {
 			int worst = 0;
@@ -1658,6 +1871,7 @@ void root_check(SkSurface *shown, P node, int scale, const std::vector<SkIRect> 
 			most = std::max(most, worst);
 			if (worst > 3) {
 				n++;
+				missed += std::none_of(areas.begin(), areas.end(), [&](const SkIRect &r) { return r.contains(x, y); });
 				at.join(SkIRect::MakeXYWH(x, y, 1, 1));
 			}
 		}
@@ -1665,8 +1879,8 @@ void root_check(SkSurface *shown, P node, int scale, const std::vector<SkIRect> 
 	if (n)
 		bad++;
 	if (n || frames % 20 == 0)
-		fprintf(stderr, "atlskia: check: frame %lu, %zu areas: %lu pixels differ (at most %d) in %d,%d %dx%d; %lu of %lu frames differ\n",
-		        g_root_frame, areas.size(), n, most, at.fLeft, at.fTop, at.width(), at.height(), bad, frames);
+		fprintf(stderr, "atlskia: check: frame %lu, %zu areas: %lu pixels differ (at most %d, %lu outside) in %d,%d %dx%d; %lu of %lu frames differ\n",
+		        g_root_frame, areas.size(), n, most, missed, at.fLeft, at.fTop, at.width(), at.height(), bad, frames);
 }
 #endif
 
@@ -1707,14 +1921,23 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 			/* the buffer still has the window's last frame: only what changed since is drawn again. A window with a
 			 * video hole is drawn whole, since drawing it finds the holes. */
 			unsigned long gen = g_live_gen;
+			static unsigned long epochs = 0;
+			bool noted = false; /* the nodes in the window know what the buffer shows of them now */
 			if (g_root_partial && rb->shown && f.holes.empty()) {
 				Damage d;
+				d.epoch = rb->epoch;
+				d.walk = g_root_frame;
+				d.light = pw / 2.0f;
 				d.window = areas[0];
 				d.live = g_live_video || gen != rb->live;
 				damage(d, SkM44::Scale(scale, scale), SkRect::Make(d.window), rb->shown, node);
 				f.partial = d.areas.size() != 1 || d.areas[0] != d.window;
 				areas = d.areas;
+				noted = !d.lost;
 			}
+			if (!noted)
+				rb->epoch = ++epochs;
+			g_cull = f.partial ? rb->epoch : 0;
 			f.k = rb->surface->getCanvas();
 			for (const SkIRect &area : areas) {
 				f.k->save();
@@ -1725,6 +1948,7 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 				draw_node(f, node);
 				f.k->restore();
 			}
+			g_cull = 0;
 			g_gpu.gr->flushAndSubmit(rb->surface.get(), GrSyncCpu::kNo);
 			rb->show(f.holes.empty() ? node : nullptr, gen);
 			if (f.partial && g_root_check)
