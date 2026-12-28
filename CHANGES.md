@@ -29,6 +29,7 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Medium, light and black text** in an app's own font; they were shown as normal or bold.
 - **Self-drawn spinners and visualisers move**, and views an app lays over its page are shown.
 - **Colours an app mixes itself** (lighter, darker, by hue) are the right ones.
+- **No hitch after a pause.** Two seconds without a key press threw away all letters, shapes and covers kept on the graphics chip, and the next press had to build them again. They now stay for 30 seconds.
 - **Animated icons show and move**, and so do pictures made of frames; volume and battery icons follow their level.
 - **Colour animations** pass through the right colours, and springy ones swing over instead of stopping dead.
 - **The focus frame shows in dialogs**, and a dialog darkens the page behind it only as much as the app asks for.

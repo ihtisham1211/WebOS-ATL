@@ -1688,17 +1688,23 @@ RootBuf *root_buf(const void *owner, int w, int h)
 }
 
 /* memory low: buffers GTK does not hold are freed, but the one the next frame needs */
-/* After 2 s without a frame (a still window: most of a TV app's time) Skia's GPU cache goes: atlases of glyphs and
- * paths, scratch textures of layers, images (each kept texture also costing the PowerVR driver memory of its own).
- * The window's buffer stays. The next frame builds what it needs again. ATL_SKIA_IDLE_FREE=0: kept. */
+/* After 2 s without a frame the scratch textures of layers go, after 30 s (a still window: most of a TV app's time) all of
+ * Skia's GPU cache: atlases of glyphs and paths, images (each kept texture also costing the PowerVR driver memory of its
+ * own). Before 30 s someone is likely still choosing: the next key press would have to build it all again, in the first
+ * frame of its animation. The window's buffer stays. ATL_SKIA_IDLE_FREE=0: all is kept. */
 double g_root_last_ms = 0;
 bool g_idle_free_on = !(getenv("ATL_SKIA_IDLE_FREE") && !strcmp(getenv("ATL_SKIA_IDLE_FREE"), "0"));
 unsigned g_idle_free_src = 0;
 int idle_free(void *)
 {
-	if (now_ms() - g_root_last_ms < 2000)
+	static double scratch_gone = 0; /* the last frame before which they went */
+	double still = now_ms() - g_root_last_ms;
+	if (still < 2000 || (still < 30000 && scratch_gone == g_root_last_ms))
 		return 1;
-	g_idle_free_src = 0;
+	scratch_gone = g_root_last_ms;
+	bool all = still >= 30000;
+	if (all)
+		g_idle_free_src = 0;
 	/* Expire previous frames even when the compositor stopped asking for snapshots. */
 	for (auto it = g_cairo_images.begin(); it != g_cairo_images.end();) {
 		if (it->second.frame != g_root_frame)
@@ -1707,18 +1713,22 @@ int idle_free(void *)
 			++it;
 	}
 	if (g_gpu.state != 1 || !g_gpu.gr)
-		return 0;
+		return !all;
 	gpu_current();
-	size_t bytes = 0;
+	size_t bytes = 0, left = 0;
 	g_gpu.gr->getResourceCacheUsage(nullptr, &bytes);
 	long g0 = g_root_stats ? meminfo_mb("GPUTotal") : 0;
-	g_gpu.gr->freeGpuResources();
+	if (all)
+		g_gpu.gr->freeGpuResources();
+	else
+		g_gpu.gr->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
+	g_gpu.gr->getResourceCacheUsage(nullptr, &left);
 	g_gpu.Flush();
 	gpu_done();
 	if (g_root_stats)
-		fprintf(stderr, "atlskia: window still: GPU cache of %zu KB freed, GPUTotal %ld -> %ld MB\n", bytes >> 10, g0,
+		fprintf(stderr, "atlskia: window still: GPU cache %zu -> %zu KB, GPUTotal %ld -> %ld MB\n", bytes >> 10, left >> 10, g0,
 		        meminfo_mb("GPUTotal"));
-	return 0;
+	return !all;
 }
 
 void idle_free_arm()
@@ -1916,7 +1926,7 @@ void root_check(SkSurface *shown, P node, int scale, const std::vector<SkIRect> 
 
 bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 {
-	double t0 = now_ms();
+	double t0 = now_ms(), compared = t0, drawn_at = t0, flushed = t0; /* the statistics tell what took the time */
 	g_root_frame++;
 	/* ATL_SKIA_ROOT_DUMP=<file>: the window's render nodes of the last frame in GTK's text format (for finding what
 	 * draws differently from GTK) */
@@ -1975,6 +1985,7 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 				done = true;
 			}
 		}
+		compared = drawn_at = flushed = now_ms();
 		if (rb && !done) {
 			g_cull = f.partial ? rb->epoch : 0;
 			f.k = rb->surface->getCanvas();
@@ -1988,7 +1999,9 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 				f.k->restore();
 			}
 			g_cull = 0;
+			drawn_at = now_ms();
 			g_gpu.gr->flushAndSubmit(rb->surface.get(), GrSyncCpu::kNo);
+			flushed = now_ms();
 			rb->show(f.holes.empty() ? node : nullptr, g_live_gen);
 			if (f.partial && g_root_check)
 				root_check(rb->surface.get(), node, scale, areas);
@@ -2108,10 +2121,10 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 			        g_disk_cache->stored, g_disk_cache->dir.c_str());
 #endif
 		fprintf(stderr, "atlskia: window %dx%d frame %lu drawn by Skia%s: %u nodes, %u view pictures, %u not drawable, %zu holes, %.1f %% of it in %zu areas, "
-		        "%.1f ms; buffers %d (GTK holds %d, fences %ld), GPU cache %d items %zu KB, images %zu KB, GPUTotal %ld MB; %d layers%s\n",
+		        "%.1f ms (compare %.1f, draw %.1f, flush %.1f); buffers %d (GTK holds %d, fences %ld), GPU cache %d items %zu KB, images %zu KB, GPUTotal %ld MB; %d layers%s\n",
 		        pw, ph, g_root_frame, done ? " on the GPU" : "", f.nodes, f.pictures, f.unknown, f.holes.size(),
 		        100.0 * drawn / ((double)pw * ph), areas.size(),
-		        now_ms() - t0, bufs, held, fences, cache_n, cache_b >> 10, g_image_bytes >> 10, meminfo_mb("GPUTotal"), g_layer_count, g_layers.c_str());
+		        now_ms() - t0, compared - t0, drawn_at - compared, flushed - drawn_at, bufs, held, fences, cache_n, cache_b >> 10, g_image_bytes >> 10, meminfo_mb("GPUTotal"), g_layer_count, g_layers.c_str());
 		g_layers.clear();
 		g_layer_count = 0;
 	}
