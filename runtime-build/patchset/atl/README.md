@@ -70,6 +70,14 @@ use the assembled tree. Patch numbers specify application order.
 | 1770 | Methods that had no native (`tests/natives.py`): OpenGL ES 1 projection and buffers, skewed matrices, system keys, signals |
 | 1780 | TextView: text appearance, current colour, line count, line spacing, `setMaxLines` over paragraphs; text of check boxes; `fillViewport` |
 | 1790 | Progress bars and sliders: tints, colours of the app's drawable, `max` and `progress` from a layout |
+| 1800 | Every weight of an app's own font (they were rounded to normal and bold); weight and slant of variable fonts |
+| 1810 | `android.view.animation`: fades, moves, turns and stretches run (AOSP's classes), `loadAnimation`, `clearAnimation`, listeners |
+| 1820 | The Java heap is collected when the app goes still after a burst; `ATL_HEAP_DUMP=<MB>:<file>` |
+| 1830 | `Shader.setLocalMatrix` for gradients |
+| 1840 | Bold and slanted text in an app's font that has no such face (fontconfig's synthetic rules; the Skia side is in atlroot.inc) |
+| 1850 | The focus frame is drawn above a dialog |
+| 1860 | Dialogs darken what is behind them as their theme and the app say (always 50 % before) |
+| 1870 | Audio session ids, `AudioRouting`, `AudioTrack.Builder.setSessionId` |
 
 ## Read or compare the source
 

@@ -25,6 +25,12 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Old 3D apps start.** Calls of OpenGL ES 1 that every 3D scene needs, and a few others, closed the app.
 - **Texts as the app wants them.** Text styles set by the app, line spacing, limits on the number of lines, and the colour and size of check box texts were ignored.
 - **Progress bars in the app's colours,** and at the value the layout gives them.
+- **Views fade, slide and turn.** Animations of the older kind jumped to their end.
+- **Medium, light and black text** in an app's own font; they were shown as normal or bold.
+- **The focus frame shows in dialogs**, and a dialog darkens the page behind it only as much as the app asks for.
+- **Bold headings** in an app that brings a font without a bold face, as on Android.
+- **Moving gradients** move.
+- **Memory is given back** when an app has loaded a large page and then rests: the search page of a music player kept 67 MB of Java heap it no longer used.
 - **Memory that stays level.** Animated shapes, text and paint objects gave no memory back: a music player grew by 8 MB a minute.
 
 ## 0.2.261

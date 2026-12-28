@@ -1,5 +1,10 @@
 package com.atl.uitest;
 
+import android.graphics.Shader;
+import android.graphics.RadialGradient;
+import android.graphics.Paint;
+import android.graphics.LinearGradient;
+import android.graphics.Canvas;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -140,6 +145,24 @@ final class Pictures extends FrameLayout {
 		addView(v, a.at(20, 400, 300, ViewGroup.LayoutParams.WRAP_CONTENT));
 		expect("adjusted-picture", 70, 540, Color.RED);
 		expect("adjusted-end", 70, 560, Color.WHITE);
+		/* gradients that change from red to green in their middle, moved after the paint has them: green at the left edge */
+		gradient("gradient-moved", 40, new LinearGradient(0, 0, 100, 0, CUT, CUT_AT, Shader.TileMode.CLAMP), -80);
+		gradient("round-gradient-moved", 200, new RadialGradient(100, 50, 100, CUT, CUT_AT, Shader.TileMode.CLAMP), 100);
 		postDelayed(new MainActivity.Step(a, 99), 1500);
+	}
+
+	static final int[] CUT = {Color.RED, Color.RED, Color.GREEN, Color.GREEN};
+	static final float[] CUT_AT = {0, 0.5f, 0.5f, 1};
+
+	void gradient(String name, int x, Shader shader, float move) {
+		final Paint p = new Paint();
+		p.setShader(shader);
+		Matrix m = new Matrix();
+		m.setTranslate(move, 0);
+		shader.setLocalMatrix(m);
+		a.root.addView(new View(a) {
+			@Override protected void onDraw(Canvas c) { c.drawRect(0, 0, 100, 100, p); }
+		}, a.at(x, 900, 100, 100));
+		a.tile(name, x + 20, 950, 0, 0, Color.GREEN);
 	}
 }

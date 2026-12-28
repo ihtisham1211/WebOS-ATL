@@ -31,11 +31,26 @@ final class AppFont {
 		"BsAG8AYwBrAFIAZQBnAHUAbABhAHIAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 	static final String LETTER = "\ue000";
 
+	/* a variable font: its only letter, U+E001, is a block from 0.1 to 0.5 of the text size at weight 400, to 0.9 at 900 */
+	static final String VARIABLE =
+		"AAEAAAAMAIAAAwBAT1MvMiWoNxUAAAFIAAAAYGNtYXAADOBUAAABsAAAADRmdmFyfh1pkgAAAswAAAAkZ2x5ZpQ1umkAAAHsAAAAGmd2YXKXm5HB" +
+		"AAAC8AAAAC5oZWFkMB0ZTgAAAMwAAAA2aGhlYQZCBRYAAAEEAAAAJGhtdHgETAAAAAABqAAAAAZsb2NhAA0AAAAAAeQAAAAGbWF4cAAEAAYAAAEo" +
+		"AAAAIG5hbWWhfc7MAAACCAAAAKJwb3N0AAMAAAAAAqwAAAAgAAEAAAABAAB/6F1RXw889QADA+gAAAAA51dqpwAAAADnV2qnAGQAAAH0AyAAAAAD" +
+		"AAIAAAAAAAAAAQAAA+j/OAAAA+gAZAH0AfQAAQAAAAAAAAAAAAAAAAAAAAEAAQAAAAIABAABAAAAAAACAAAAAAAAAAAAAAAAAAAAAAADA+gBkAAF" +
+		"AAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAA/Pz8/AADgAeABA+gAAAAAA+gAyAAAAAAAAAAAAAAAAAAA" +
+		"ACAAAAPoAAAAZAAAAAAAAgAAAAMAAAAUAAMAAQAAABQABAAgAAAABAAEAAEAAOAB//8AAOAB//8gAAABAAAAAAAAAAAADQAAAAEAZAAAAfQDIAAD" +
+		"AAAzESERZAGQAyD84AAAAAAAAAYATgABAAAAAAABAA8AAAABAAAAAAACAAcADwABAAAAAAEAAAYAFgADAAEECQABAB4AHAADAAEECQACAA4AOgAD" +
+		"AAEECQEAAAwASFVpdGVzdCBWYXJpYWJsZVJlZ3VsYXJXZWlnaHQAVQBpAHQAZQBzAHQAIABWAGEAcgBpAGEAYgBsAGUAUgBlAGcAdQBsAGEAcgBX" +
+		"AGUAaQBnAGgAdAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAABAAAgABABQAAAAId2dodAGQAAABkAAAA4QAAAAAAQAAAQAA" +
+		"AAEAAAAAABoAAgAAAAAAGgAAAAAACoABAAoACIAAQAAAgUEBkAGQg4cAAAA=";
+	static final String VARIABLE_LETTER = "\ue001";
+
 	/* text on a canvas, 200 px high */
 	static final class Letter extends View {
 		final Paint p = new Paint();
+		String text = LETTER;
 		Letter(Context c, Typeface f) { super(c); p.setTypeface(f); p.setTextSize(200); p.setColor(Color.GREEN); }
-		@Override protected void onDraw(Canvas c) { c.drawColor(Color.RED); c.drawText(LETTER, 0, 180, p); }
+		@Override protected void onDraw(Canvas c) { c.drawColor(Color.RED); c.drawText(text, 0, 180, p); }
 	}
 
 	/* an icon that draws its letter in its own size, whatever its bounds are */
@@ -50,7 +65,23 @@ final class AppFont {
 		@Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
 	}
 
+	static void weight(MainActivity a, String name, int x, String settings, int expect) {
+		File file = new File(a.getCacheDir(), "variable.ttf");
+		try (FileOutputStream out = new FileOutputStream(file)) {
+			out.write(Base64.decode(VARIABLE, Base64.DEFAULT));
+		} catch (java.io.IOException e) {
+			Log.e(MainActivity.T, "font", e);
+		}
+		Letter l = new Letter(a, new Typeface.Builder(file).setFontVariationSettings(settings).build());
+		l.text = VARIABLE_LETTER;
+		a.root.addView(l, a.at(x, 400, 200, 200));
+		a.tile(name + "-left", x + 60, 500, 0, 0, Color.GREEN);
+		a.tile(name + "-right", x + 150, 500, 0, 0, expect);
+	}
+
 	static void start(MainActivity a) {
+		weight(a, "variable-400", 0, "'wght' 400", Color.RED);
+		weight(a, "variable-900", 240, "'wght' 900", Color.GREEN);
 		Typeface f = null;
 		try {
 			File file = new File(a.getCacheDir(), "block.ttf");
@@ -62,6 +93,12 @@ final class AppFont {
 			Log.e(MainActivity.T, "font", e);
 		}
 		a.root.addView(new Letter(a, f), a.at(0, 40, 200, 200));
+		/* the font has no bold and no slanted face: a thicker letter goes over its right edge at 180, a slanted one leaves its upper left */
+		a.root.addView(new Letter(a, Typeface.create(f, Typeface.BOLD)), a.at(480, 400, 200, 200));
+		a.tile("letter-made-bold", 480 + 181, 500, 0, 0, Color.GREEN);
+		a.root.addView(new Letter(a, Typeface.create(f, Typeface.ITALIC)), a.at(720, 400, 200, 200));
+		a.tile("letter-made-slanted", 720 + 30, 400 + 30, 0, 0, Color.RED);
+		a.tile("letter-made-slanted-foot", 720 + 30, 400 + 170, 0, 0, Color.GREEN);
 		a.tile("letter-on-canvas", 0, 40, 200, 200, Color.GREEN);
 
 		TextView t = new TextView(a);

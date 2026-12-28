@@ -153,6 +153,18 @@ public class MainActivity extends Activity {
 			h.postDelayed(new Step(this, 99), 1500);
 			return;
 		}
+		if ("viewanimations".equals(System.getenv("UITEST_CASE"))) {
+			new ViewAnimations(this).start();
+			return;
+		}
+		if ("dialogfocus".equals(System.getenv("UITEST_CASE"))) {
+			new DialogFocus(this).start();
+			return;
+		}
+		if ("memory".equals(System.getenv("UITEST_CASE"))) {
+			new Memory(this).start();
+			return;
+		}
 		if ("bars".equals(System.getenv("UITEST_CASE"))) {
 			new Bars(this).start();
 			return;

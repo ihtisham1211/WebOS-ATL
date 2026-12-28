@@ -39,6 +39,11 @@ final class Bars {
 		own.setId(1, android.R.id.progress);
 		bar(new ProgressBar(a), 200).setProgressDrawable(own);
 
+		ProgressBar x = (ProgressBar)a.getLayoutInflater().inflate(R.layout.bar, a.root, false);
+		a.root.addView(x, a.at(100, 400, 600, 40));
+		middle("layout-bar", 250, 420, Color.YELLOW);
+		middle("layout-track", 550, 420, Color.CYAN);
+
 		SeekBar s = (SeekBar)bar(new SeekBar(a), 300);
 		s.setProgressTintList(ColorStateList.valueOf(Color.RED));
 		s.setThumbTintList(ColorStateList.valueOf(Color.GREEN));

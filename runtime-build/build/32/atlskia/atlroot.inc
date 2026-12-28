@@ -387,7 +387,7 @@ EXPORT void atlskia_append_layer(void *snapshot, void *node, int w, int h, const
 
 /* ---- typefaces of Pango fonts: the font file Pango uses (its HarfBuzz face), at the size Pango uses ---- */
 
-struct FontInfo { sk_sp<SkTypeface> tf; float size; };
+struct FontInfo { sk_sp<SkTypeface> tf; float size; bool bold; float skew; }; /* bold, skew: made from a font without such a face */
 std::unordered_map<void *, sk_sp<SkTypeface>> g_hb_faces; /* hb_face_t (one reference held) -> typeface */
 
 void font_info_free(P p) { delete (FontInfo *)p; }
@@ -397,7 +397,7 @@ FontInfo *font_info(P font)
 	FontInfo *fi = (FontInfo *)gsk.get_qdata(font, gsk.q_font);
 	if (fi)
 		return fi;
-	fi = new FontInfo{nullptr, 0};
+	fi = new FontInfo{nullptr, 0, false, 0};
 	P desc = gsk.font_describe_abs(font);
 	if (desc) {
 		fi->size = gsk.desc_get_size(desc) / 1024.0f; /* absolute size: device pixels in Pango units */
@@ -447,6 +447,17 @@ FontInfo *font_info(P font)
 		if (v)
 			fi->tf = v;
 	}
+	/* what fontconfig's rules add to a font that has no bold or no slanted face */
+	static P (*get_pattern)(P) = (P (*)(P))dlsym(RTLD_DEFAULT, "pango_fc_font_get_pattern");
+	static int (*get_bool)(P, const char *, int, int *) = (int (*)(P, const char *, int, int *))dlsym(RTLD_DEFAULT, "FcPatternGetBool");
+	static int (*get_matrix)(P, const char *, int, double **) = (int (*)(P, const char *, int, double **))dlsym(RTLD_DEFAULT, "FcPatternGetMatrix");
+	P pattern = get_pattern && get_bool && get_matrix ? get_pattern(font) : nullptr;
+	int bold = 0;
+	double *m = nullptr; /* FcMatrix: xx, xy, yx, yy */
+	if (pattern && !get_bool(pattern, "embolden", 0, &bold))
+		fi->bold = bold != 0;
+	if (pattern && !get_matrix(pattern, "matrix", 0, &m) && m && m[0] != 0)
+		fi->skew = (float)(-m[1] / m[0]);
 	if (!fi->tf)
 		fi->tf = g_typeface;
 	gsk.set_qdata_full(font, gsk.q_font, fi, font_info_free);
@@ -722,6 +733,8 @@ sk_sp<SkTextBlob> glyph_blob(P pfont, const PGlyph *g, unsigned n)
 	if (ids.empty())
 		return nullptr;
 	SkFont font(fi->tf, fi->size);
+	font.setEmbolden(fi->bold);
+	font.setSkewX(fi->skew);
 	font.setSubpixel(true);
 	font.setEdging(SkFont::Edging::kAntiAlias);
 	font.setHinting(SkFontHinting::kSlight);
