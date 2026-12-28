@@ -1139,7 +1139,7 @@ void* client_thread(void*) {
     snprintf(tmp, sizeof tmp, "%s.tmp", pf);
     FILE* f = fopen(tmp, "w");
     if (f) {
-      fprintf(f, "%d\n", ntohs(a.sin_port));
+      fprintf(f, "%d %d\n", ntohs(a.sin_port), O.bridge_port);  // the second for scripts ATL puts into pages itself
       fclose(f);
       rename(tmp, pf);
     }

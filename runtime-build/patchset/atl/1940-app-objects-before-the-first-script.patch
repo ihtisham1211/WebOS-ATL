@@ -1,0 +1,152 @@
+From f22d788038d0e45c7e9c4b938061acb4ced897b2 Mon Sep 17 00:00:00 2001
+From: Ihtisham Arif <ihtisham@cyberdive.co>
+Date: Mon, 28 Dec 2026 16:18:50 -0600
+Subject: [PATCH] webkit: a page's first script finds the app's objects with
+ the TV's web engine
+
+The engine runs ATL's scripts a moment after a new document starts, so a page's first scripts did not find the
+objects of addJavascriptInterface, which are always there on Android. Pages that ATL hands to the engine itself
+(loadData, assets, the app's own origin) now carry them in front of their own scripts. Pages from a server do not.
+
+HTML given to loadData keeps its doctype first (a <base> in front of it put the page into quirks mode) and says
+that it is UTF-8, as ATL writes it.
+---
+ src/api-impl/android/webkit/CbeEngine.java | 71 ++++++++++++++++++++--
+ 1 file changed, 67 insertions(+), 4 deletions(-)
+
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index 32cb194..b734cce 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -114,6 +114,7 @@ final class CbeEngine {
+ 	private volatile boolean closed;  // the helper ended: no page loads any more
+ 	volatile String title, url;
+ 	volatile boolean canGoBack;
++	private int bridgePort;
+ 	private int nextEval = 1;
+ 	private final Map<Integer, ValueCallback<String>> evals = new HashMap<Integer, ValueCallback<String>>();
+ 	private final ArrayList<String> scripts = new ArrayList<String>();
+@@ -171,7 +172,9 @@ final class CbeEngine {
+ 			}
+ 			if (portFile.exists()) {
+ 				try {
+-					port = Integer.parseInt(new String(readAll(portFile), StandardCharsets.UTF_8).trim());
++					String[] ports = new String(readAll(portFile), StandardCharsets.UTF_8).trim().split(" ");
++					bridgePort = ports.length > 1 ? Integer.parseInt(ports[1]) : 0;  // an older helper has one
++					port = Integer.parseInt(ports[0]);
+ 				} catch (NumberFormatException e) {
+ 				}
+ 			}
+@@ -206,6 +209,7 @@ final class CbeEngine {
+ 		};
+ 		t.setDaemon(true);
+ 		t.start();
++		scripts.add(DIALOGS);
+ 		send("addscript", oneLine(DIALOGS));
+ 		System.err.println(TAG + "engine up in " + (System.currentTimeMillis() - t0) + " ms (port " + port + ")");
+ 	}
+@@ -270,8 +274,46 @@ final class CbeEngine {
+ 		}.start();
+ 	}
+ 
++	/* The engine runs our scripts a moment after a new document starts, so the page's first scripts did not find the
++	 * app's objects (addJavascriptInterface), which on Android are always there. Pages that ATL itself hands to the
++	 * engine carry the scripts, in front of their own; pages from a server do not. */
++	private String earlyScripts() {
++		if (bridgePort == 0)
++			return "";
++		StringBuilder js = new StringBuilder("<script>window.atlBridge={call:function(n,a){try{var x=new XMLHttpRequest();" +
++			"x.open('POST','http://127.0.0.1:" + bridgePort + "/call/'+encodeURIComponent(n),false);" +
++			"x.send(JSON.stringify(a===undefined?null:a));return x.responseText;}catch(e){return null;}}};");
++		synchronized (scripts) {
++			for (String s : scripts)
++				js.append(s).append(";\n");
++		}
++		StringBuilder ascii = new StringBuilder();  // the page's encoding is not known here
++		for (char c : js.toString().replace("</", "<\\/").toCharArray())
++			ascii.append(c < 128 ? String.valueOf(c) : String.format("\\u%04x", (int)c));
++		return ascii.append("</script>").toString();
++	}
++
++	private static final java.util.regex.Pattern HEAD = java.util.regex.Pattern.compile(
++		"(?is)^(\u00ef\u00bb\u00bf|\ufeff)?S(<!doctype[^>]*>)?(S<html(\\s[^>]*)?>)?(S<head(\\s[^>]*)?>)?".replace("S", "(?>\\s+|<!--.*?-->)*+"));
++
++	/* s as the first thing in the page's head; after its doctype in any case, else the page is laid out in quirks mode */
++	static String intoHead(String html, String s) {
++		java.util.regex.Matcher m = HEAD.matcher(html);
++		int at = m.find() ? m.end() : 0;
++		return html.substring(0, at) + s + html.substring(at);
++	}
++
++	private byte[] withEarlyScripts(byte[] html) {
++		if (html.length > 1 && (html[0] == 0 || html[1] == 0 || (html[0] & 0xfe) == 0xfe))
++			return html;  // UTF-16
++		return intoHead(new String(html, StandardCharsets.ISO_8859_1), earlyScripts()).getBytes(StandardCharsets.ISO_8859_1);
++	}
++
+ 	private static byte[] readAll(File f) throws Exception {
+-		InputStream in = new java.io.FileInputStream(f);
++		return readAll(new java.io.FileInputStream(f));
++	}
++
++	private static byte[] readAll(InputStream in) throws Exception {
+ 		try {
+ 			java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+ 			byte[] buf = new byte[8192];
+@@ -355,8 +397,9 @@ final class CbeEngine {
+ 			File f = new File(dir, "page-" + System.nanoTime() + ".html");
+ 			String base = baseUrl != null && (baseUrl.startsWith("http://") || baseUrl.startsWith("https://"))
+ 			                  ? "<base href=\"" + baseUrl.replace("\"", "%22") + "\">" : "";
++			String page = intoHead(html, "<meta charset=\"utf-8\">" + base + earlyScripts());
+ 			FileOutputStream o = new FileOutputStream(f);
+-			o.write((base + html).getBytes(StandardCharsets.UTF_8));
++			o.write(page.getBytes(StandardCharsets.UTF_8));
+ 			o.close();
+ 			for (File old : dir.listFiles())  // keep the last few
+ 				if (old.lastModified() < System.currentTimeMillis() - 600000)
+@@ -402,6 +445,17 @@ final class CbeEngine {
+ 				z.close();
+ 				new File(dir, ".done").createNewFile();
+ 			}
++			String name = java.net.URLDecoder.decode(u.substring(p.length()).split("[?#]")[0].replace("+", "%2B"), "UTF-8");
++			if (name.matches("(?i).*\\.html?") && !name.contains("..")) {  // from the APK each time: the scripts differ
++				ZipFile z = new ZipFile(apk);
++				ZipEntry e = z.getEntry("assets/" + name);
++				if (e != null) {
++					FileOutputStream o = new FileOutputStream(new File(dir, name));
++					o.write(withEarlyScripts(readAll(z.getInputStream(e))));
++					o.close();
++				}
++				z.close();
++			}
+ 			return "file://" + dir.getAbsolutePath() + "/" + u.substring(p.length());
+ 		} catch (Exception e) {
+ 			System.err.println(TAG + "assets: " + e);
+@@ -676,6 +730,15 @@ final class CbeEngine {
+ 				h.add(r[1] != null ? mime + "; charset=" + r[1] : mime);
+ 			}
+ 			byte[] body = (byte[])r[5];
++			boolean page = false, html = !type && "text/html".equals(r[0]), packed = false;
++			for (int i = 0; i + 1 < headers.size(); i += 2)
++				page |= headers.get(i).equalsIgnoreCase("Sec-Fetch-Dest") && headers.get(i + 1).equals("document");
++			for (int i = 0; i + 1 < h.size(); i += 2) {
++				html |= h.get(i).equalsIgnoreCase("Content-Type") && h.get(i + 1).toLowerCase(java.util.Locale.ROOT).startsWith("text/html");
++				packed |= h.get(i).equalsIgnoreCase("Content-Encoding");
++			}
++			if (page && html && !packed && body != null)
++				body = engine.withEarlyScripts(body);
+ 			log(method + " " + path + " -> " + status + " (" + (body != null ? body.length : 0) + " bytes)");
+ 			reply(out, status, reason, h, body, head);
+ 		}
+@@ -739,7 +802,7 @@ final class CbeEngine {
+ 
+ 	/* a page's alert, confirm and prompt go to the app's WebChromeClient; the engine answered them with cancel at once */
+ 	private static final String DIALOGS =
+-		"(function(){var c=function(t,m,d){try{return JSON.parse(window.atlBridge&&atlBridge.call('__dlg'," +
++		"(function(){if(window.__atlDlg)return;window.__atlDlg=1;var c=function(t,m,d){try{return JSON.parse(window.atlBridge&&atlBridge.call('__dlg'," +
+ 		"{t:t,m:m===undefined?'':String(m),d:d===undefined?'':String(d)}))||{};}catch(e){return {};}};" +
+ 		"window.alert=function(m){c(0,m);};window.confirm=function(m){return !!c(1,m).ok;};" +
+ 		"window.prompt=function(m,d){var r=c(2,m,d);return r.ok?r.s||'':null;};})()";
+-- 
+2.56.0
+

@@ -37,6 +37,7 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Links that open a new window** crashed the web page inside an app: "open in a new window" links and forms, and scripts that open one. They now open in the same page, as in Android's WebView.
 - **Web pages inside apps get the browser name the app sets.** It was dropped, so a site could show its TV version or turn the page away.
 - **Questions a web page asks** (alert, confirm, prompt) reach the app. They were answered with "no" at once.
+- **Apps made of web pages** find the app's own functions from the first script on. They were missing for a moment, which could stop such an app at its start. Pages from the internet still have to wait that moment.
 
 ## 0.2.262
 

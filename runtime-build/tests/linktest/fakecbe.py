@@ -8,7 +8,7 @@ import json, os, re, shutil, socket, sqlite3, sys, threading, time
 data = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--data='))
 mode = os.environ.get('FAKE_MODE', 'aborted')
 srv = socket.socket(); srv.bind(('127.0.0.1', 0)); srv.listen(1)
-open(os.path.join(data, 'control.port'), 'w').write(str(srv.getsockname()[1]))
+open(os.path.join(data, 'control.port'), 'w').write('%d 9' % srv.getsockname()[1])
 c, _ = srv.accept(); f = c.makefile('rwb', buffering=0)
 lock = threading.Lock()
 def emit(s):
@@ -69,6 +69,9 @@ for line in f:
         continue
     if arg.endswith('/cookies'): state['cookies'] = COOKIES
     emit('started')
+    if arg.startswith('file://'):  # case 7: is the app's object there before the page's first script, after the doctype?
+        h = open(arg[7:], encoding='utf-8').read(); i = [h.find(x) for x in ('<!DOCTYPE', '"LkApp"', "document.title='first=")]
+        if i[2] >= 0: emit('title first=object hi CSS1Compat \u00e9' if 0 == i[0] < i[1] < i[2] else 'title order %s' % i)
     if arg.endswith('/ua'): emit('title ua=' + (ua or 'engine'))
     emit('finished ' + arg); emit('progress 1.00')
     if arg.startswith('file://'):
