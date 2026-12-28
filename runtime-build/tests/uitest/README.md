@@ -22,6 +22,16 @@ same names.
 
 Use `UITEST_CASE=textlook` to check texts cut after some lines, letter spacing, and lines under and through text.
 
+Use `UITEST_CASE=bars` to check the colours of progress bars and sliders.
+
+Use `UITEST_CASE=textstate` to check what texts, check boxes and scroll views answer: colours, lines, line spacing, padding.
+
+Use `UITEST_CASE=calls` to check calls that had no native: skewed matrices, system keys, OpenGL ES 1 with a perspective and buffers.
+
+Use `UITEST_CASE=pictures` to check tints, colour filters and scale types of ImageView.
+
+Use `UITEST_CASE=clips` to check rounded corners (views cut off at their outline), clip bounds and shadows.
+
 Use `UITEST_CASE=hiddenviews` to check views that ask for frames while they are hidden: the window must not be drawn
 for them, and they must show their latest content once they are visible again.
 

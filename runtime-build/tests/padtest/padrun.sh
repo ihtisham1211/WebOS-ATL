@@ -4,7 +4,7 @@
 # RT is the runtime (default /opt/nrav/rt).
 APK=$1; OUT=$2; RT=${RT:-/opt/nrav/rt}; XKEY=${XKEY:-/tmp/xkey}; HERE=$(cd "$(dirname "$0")" && pwd); export DISPLAY=${DISPLAY:-:97}
 JIT="-X -Xjitinitialsize:64M -X -Xjitmaxsize:64M"  # never reused: qemu-user runs the old code of reused memory (crashes)
-pgrep Xvfb >/dev/null || { setsid Xvfb $DISPLAY -screen 0 1920x1080x24 >/dev/null 2>&1 </dev/null & sleep 2; }
+xdotool getmouselocation >/dev/null 2>&1 || { setsid Xvfb $DISPLAY -screen 0 1920x1080x24 >/dev/null 2>&1 </dev/null & sleep 2; }
 H=/tmp/padtest-run; rm -rf $H; mkdir -p $H/app $H/home $H/data; cp "$APK" $H/app/app.apk
 end() { pkill -KILL -f "padtest-run/app/app.apk"; tr -cd '[:print:]\t\n' < $H/app.log | grep -aE "$1" > "$OUT"; }
 D=$H/in; gcc -shared -fPIC -o $H/fakeabs.so "$HERE/fakeabs.c" -ldl || exit 1

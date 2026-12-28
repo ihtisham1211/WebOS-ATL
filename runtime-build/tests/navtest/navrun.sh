@@ -4,7 +4,7 @@
 # RT is the runtime (default /opt/nrav/rt).
 APK=$1; OUT=$2; RT=${RT:-/opt/nrav/rt}; XKEY=${XKEY:-/tmp/xkey}; HERE=$(cd "$(dirname "$0")" && pwd); export DISPLAY=${DISPLAY:-:97}
 JIT="-X -Xjitinitialsize:64M -X -Xjitmaxsize:64M"  # never reused: qemu-user runs the old code of reused memory (crashes)
-pgrep Xvfb >/dev/null || { setsid Xvfb $DISPLAY -screen 0 1920x1080x24 >/dev/null 2>&1 </dev/null & sleep 2; }
+xdotool getmouselocation >/dev/null 2>&1 || { setsid Xvfb $DISPLAY -screen 0 1920x1080x24 >/dev/null 2>&1 </dev/null & sleep 2; }
 H=/tmp/navtest-run; rm -rf $H; mkdir -p $H/app $H/home $H/data; cp "$APK" $H/app/app.apk
 end() { pkill -KILL -f "navtest-run/app/app.apk"; tr -cd '[:print:]\t\n' < $H/app.log | grep -aE "$1" > "$OUT"; }
 env -u WAYLAND_DISPLAY $NENV GDK_BACKEND=x11 HOME=$H/home ANDROID_APP_DATA_DIR=$H/data GSK_RENDERER=cairo ATL_GL=sw ATL_IS_TELEVISION=1 ATL_DENSITY=160 GIO_EXTRA_MODULES= setsid sh $RT/AppRun $JIT -w 1920 -h 1080 $H/app/app.apk >> $H/app.log 2>&1 </dev/null &

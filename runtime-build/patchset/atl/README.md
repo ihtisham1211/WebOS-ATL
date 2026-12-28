@@ -65,6 +65,11 @@ use the assembled tree. Patch numbers specify application order.
 | 1720 | An `ImageView` draws its image in the image's own size and the view's state; no GTK button behind an `ImageButton` |
 | 1730 | `View` scale, rotation, pivot and matrix; a view's size and place are read from `View`, not from an app's fields of the same names |
 | 1740 | `TextView` line limits and ellipsis; letter spacing, underline and strike-through in `Paint`, layouts, spans and `TextView` |
+| 1750 | Views cut off at their outline (round corners) and clip bounds; drawables' outlines; shadows of `Paint` and `TextView` |
+| 1760 | ImageView: tints, colour filters, scale types, `adjustViewBounds`; `new Matrix(src)` copies |
+| 1770 | Methods that had no native (`tests/natives.py`): OpenGL ES 1 projection and buffers, skewed matrices, system keys, signals |
+| 1780 | TextView: text appearance, current colour, line count, line spacing, `setMaxLines` over paragraphs; text of check boxes; `fillViewport` |
+| 1790 | Progress bars and sliders: tints, colours of the app's drawable, `max` and `progress` from a layout |
 
 ## Read or compare the source
 

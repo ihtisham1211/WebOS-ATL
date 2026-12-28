@@ -20,6 +20,11 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Only what moves is drawn again.** In apps made with Jetpack Compose the whole screen is one view, so a moving progress bar had the whole screen drawn again, 60 times a second. Now only the area that changed is: under 1 % of the screen on a page with a song playing.
 - **Things that grow, turn and flip.** Views could not be scaled or turned: a card did not grow when it got the focus, and such animations stood still.
 - **Titles that end with an ellipsis.** Texts with a limit of lines were shown whole and pushed the page out of place. Links are underlined, old prices struck through, and letters spaced as the app asks.
+- **Round corners and shadows.** Cards, covers and round portraits had square corners, and text over a picture had no shadow.
+- **Icons in their colours.** Pictures ignored the tint an app gave them, and several ways to fit a picture into its place did nothing.
+- **Old 3D apps start.** Calls of OpenGL ES 1 that every 3D scene needs, and a few others, closed the app.
+- **Texts as the app wants them.** Text styles set by the app, line spacing, limits on the number of lines, and the colour and size of check box texts were ignored.
+- **Progress bars in the app's colours,** and at the value the layout gives them.
 - **Memory that stays level.** Animated shapes, text and paint objects gave no memory back: a music player grew by 8 MB a minute.
 
 ## 0.2.261

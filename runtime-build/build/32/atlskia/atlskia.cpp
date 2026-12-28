@@ -1308,6 +1308,8 @@ void mark(Ctx *c, SkRect b, bool stroked = false)
 		grow += std::max(c->paint.getStrokeWidth(), 1.0f) * 0.5f * mult;
 	}
 	b.outset(grow, grow);
+	if (const SkImageFilter *shadow = c->paint.getImageFilter(); shadow && shadow->canComputeFastBounds())
+		b = shadow->computeFastBounds(b);
 	SkRect dev = c->canvas->getTotalMatrix().mapRect(b);
 	SkIRect r = dev.roundOut();
 	r.intersect(c->canvas->getDeviceClipBounds());
@@ -1348,9 +1350,10 @@ SkTileMode tile_from(float t)
 
 /* parameter block written by android.atl.SkiaPaint (the layout is shared with it) */
 enum { FP_STYLE = 0, FP_STROKE_W, FP_MITER, FP_CAP, FP_JOIN, FP_TEXT_SIZE, FP_AA, FP_TEXT_ALIGN, FP_SH0, FP_SH1, FP_SH2,
-       FP_SH3, FP_TILE_X, FP_TILE_Y, FP_HAS_LOCAL, FP_LOCAL /*9*/, FP_CMATRIX = 24 /*20*/, FP_POS = 44 /*32*/, FP_LEN = 76 };
+       FP_SH3, FP_TILE_X, FP_TILE_Y, FP_HAS_LOCAL, FP_LOCAL /*9*/, FP_CMATRIX = 24 /*20*/, FP_POS = 44 /*32*/,
+       FP_SHADOW = 76 /*3*/, FP_LEN = 79 };
 enum { IP_COLOR = 0, IP_BLEND, IP_CF_TYPE, IP_CF_COLOR, IP_CF_BLEND, IP_SHADER, IP_NSTOPS, IP_HAS_POS, IP_COLORS = 8 /*32*/,
-       IP_LEN = 40 };
+       IP_SHADOW = 40, IP_LEN };
 enum { SHADER_NONE = 0, SHADER_LINEAR, SHADER_RADIAL, SHADER_SWEEP, SHADER_BITMAP };
 
 SkMatrix matrix_from9(const float *v)
@@ -1435,6 +1438,10 @@ void apply_paint(Ctx *c, const float *fp, const int *ip, void *texture)
 	case 2:
 		p.setColorFilter(SkColorFilters::Blend((SkColor)ip[IP_CF_COLOR], blend_from(ip[IP_CF_BLEND])));
 		break;
+	}
+	if (fp[FP_SHADOW] > 0) {
+		float sigma = fp[FP_SHADOW] * 0.57735f + 0.5f; /* Android's radius */
+		p.setImageFilter(SkImageFilters::DropShadow(fp[FP_SHADOW + 1], fp[FP_SHADOW + 2], sigma, sigma, (SkColor)ip[IP_SHADOW], nullptr));
 	}
 	c->text_size = fp[FP_TEXT_SIZE];
 	c->text_align = (int)fp[FP_TEXT_ALIGN];
@@ -1813,9 +1820,11 @@ bool same_paint(const SkPaint &a, const SkPaint &b)
 		p->setColorFilter(nullptr);
 		p->setMaskFilter(nullptr);
 		p->setPathEffect(nullptr);
+		p->setImageFilter(nullptr);
 	}
 	return x == y && same_effect(sa, sb) && same_effect(a.getColorFilter(), b.getColorFilter()) &&
-	       same_effect(a.getMaskFilter(), b.getMaskFilter()) && same_effect(a.getPathEffect(), b.getPathEffect());
+	       same_effect(a.getMaskFilter(), b.getMaskFilter()) && same_effect(a.getPathEffect(), b.getPathEffect()) &&
+	       same_effect(a.getImageFilter(), b.getImageFilter());
 }
 
 bool same_paint(const SkPaint *a, const SkPaint *b) { return a == b || (a && b && same_paint(*a, *b)); }

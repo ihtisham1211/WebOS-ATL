@@ -153,6 +153,26 @@ public class MainActivity extends Activity {
 			h.postDelayed(new Step(this, 99), 1500);
 			return;
 		}
+		if ("bars".equals(System.getenv("UITEST_CASE"))) {
+			new Bars(this).start();
+			return;
+		}
+		if ("textstate".equals(System.getenv("UITEST_CASE"))) {
+			new TextState(this).start();
+			return;
+		}
+		if ("calls".equals(System.getenv("UITEST_CASE"))) {
+			new Calls(this).start();
+			return;
+		}
+		if ("pictures".equals(System.getenv("UITEST_CASE"))) {
+			new Pictures(this).start();
+			return;
+		}
+		if ("clips".equals(System.getenv("UITEST_CASE"))) {
+			new Clips(this).start();
+			return;
+		}
 		if ("hiddenviews".equals(System.getenv("UITEST_CASE"))) {
 			new HiddenViews(this).start();
 			return;
