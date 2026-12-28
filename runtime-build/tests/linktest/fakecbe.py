@@ -26,8 +26,10 @@ COOKIES = [('127.0.0.1', 'sid', '', SID, '/', 0, 9999, ''), ('127.0.0.1', 'old',
            ('127.0.0.1', 'tls', 'no', b'', '/', 1, 9999, ''), ('127.0.0.1', 'framed', 'no', b'', '/', 0, 9999, 'https://a.b'),
            ('.0.0.1', 'parent', 'yes', b'', '/', 0, 9999, ''), ('.example.com', 'foreign', 'no', b'', '/', 0, 9999, ''),
            ('27.0.0.1', 'tail', 'no', b'', '/', 0, 9999, '')]
-state = {'cookies': []}
+state = {'cookies': [], 'stored': []}
 def store():
+    if state['stored'] is state['cookies']: return  # nothing new: the engine does not write
+    state['stored'] = state['cookies']
     d = os.path.join(data, 'user-data'); os.makedirs(d, exist_ok=True); p = os.path.join(d, 'Cookies')
     if os.environ.get('FAKE_COOKIES') and state['cookies']:
         shutil.copyfile(os.environ['FAKE_COOKIES'], p); return

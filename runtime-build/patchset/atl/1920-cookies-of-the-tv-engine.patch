@@ -1,6 +1,6 @@
-From 919ac46022742a41d638195ff4bf06467b6c1a8c Mon Sep 17 00:00:00 2001
+From 16627ff0dabf3b4ef829450ba95c5c2c836a397a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Mon, 28 Dec 2026 00:14:32 -0600
+Date: Mon, 28 Dec 2026 01:39:51 -0600
 Subject: [PATCH] CookieManager reads and clears the cookies of the TV's web
  engine
 
@@ -12,10 +12,10 @@ engine's cookie file, which the helper has written at once ("cookies flush"; the
 A cookie that can't be read makes the answer null instead of a part of a session. Setting cookies stays unsupported.
 ---
  src/api-impl/android/webkit/CbeCookies.java   | 167 ++++++++++++++++++
- src/api-impl/android/webkit/CbeEngine.java    |  66 ++++++-
+ src/api-impl/android/webkit/CbeEngine.java    |  69 +++++++-
  .../android/webkit/CookieManager.java         |  23 ++-
  src/api-impl/meson.build                      |   1 +
- 4 files changed, 250 insertions(+), 7 deletions(-)
+ 4 files changed, 253 insertions(+), 7 deletions(-)
  create mode 100644 src/api-impl/android/webkit/CbeCookies.java
 
 diff --git a/src/api-impl/android/webkit/CbeCookies.java b/src/api-impl/android/webkit/CbeCookies.java
@@ -192,7 +192,7 @@ index 0000000..1f09b0a
 +	}
 +}
 diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
-index 030efd1..b544961 100644
+index 030efd1..b48882d 100644
 --- a/src/api-impl/android/webkit/CbeEngine.java
 +++ b/src/api-impl/android/webkit/CbeEngine.java
 @@ -45,7 +45,7 @@ import org.json.JSONObject;
@@ -210,11 +210,11 @@ index 030efd1..b544961 100644
  	private WeakReference<WebView> owner = new WeakReference<WebView>(null);
 -	private boolean shown;
 +	private volatile boolean shown;
-+	private volatile boolean cookiesStale;  // a page was open since the cookies were last read
++	private volatile boolean cookiesStale;  // a page was loaded, or the cookies removed, since they were last read
  	private volatile boolean closed;  // the helper ended: no page loads any more
  	volatile String title, url;
  	volatile boolean canGoBack;
-@@ -208,6 +209,65 @@ final class CbeEngine {
+@@ -208,6 +209,66 @@ final class CbeEngine {
  		System.err.println(TAG + "engine up in " + (System.currentTimeMillis() - t0) + " ms (port " + port + ")");
  	}
  
@@ -226,10 +226,11 @@ index 030efd1..b544961 100644
 +			return null;
 +		CbeEngine e = instance;  // not get(): asking for cookies does not start an engine
 +		if (e != null && !e.closed && (e.shown || e.cookiesStale)) {
-+			e.cookiesStale = e.shown;
++			int tries = e.cookiesStale ? 20 : 5;  // an open page can also get cookies without a load: a short look
++			e.cookiesStale = false;
 +			int before = CbeCookies.changes(CbeCookies.file(data));
 +			e.send("cookies", "flush");
-+			for (int i = 0; i < 20 && CbeCookies.changes(CbeCookies.file(data)) == before; i++)
++			for (int i = 0; i < tries && CbeCookies.changes(CbeCookies.file(data)) == before; i++)
 +				android.os.SystemClock.sleep(20);
 +		}
 +		return CbeCookies.get(CbeCookies.file(data), u);
@@ -280,7 +281,7 @@ index 030efd1..b544961 100644
  	private static byte[] readAll(File f) throws Exception {
  		InputStream in = new java.io.FileInputStream(f);
  		try {
-@@ -264,6 +324,7 @@ final class CbeEngine {
+@@ -264,6 +325,7 @@ final class CbeEngine {
  		if (closed || !claim(v))
  			return false;
  		url = u;
@@ -288,7 +289,7 @@ index 030efd1..b544961 100644
  		send("load", localOrigin(v, mapUrl(v, u)));
  		show(v);
  		return true;
-@@ -285,6 +346,7 @@ final class CbeEngine {
+@@ -285,6 +347,7 @@ final class CbeEngine {
  				if (old.lastModified() < System.currentTimeMillis() - 600000)
  					old.delete();
  			url = baseUrl;
@@ -296,6 +297,15 @@ index 030efd1..b544961 100644
  			send("load", "file://" + f.getAbsolutePath());
  			show(v);
  			return true;
+@@ -838,6 +901,8 @@ final class CbeEngine {
+ 			send("ret", p[0] + " " + ret);
+ 			return;
+ 		}
++		if (ev.equals("started") || ev.equals("finished"))
++			cookiesStale = true;
+ 		post(new Runnable() {
+ 			public void run() {
+ 				WebView v = owner.get();
 diff --git a/src/api-impl/android/webkit/CookieManager.java b/src/api-impl/android/webkit/CookieManager.java
 index 9586ca4..1ac8f4c 100644
 --- a/src/api-impl/android/webkit/CookieManager.java

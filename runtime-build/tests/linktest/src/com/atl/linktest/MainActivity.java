@@ -86,12 +86,15 @@ public class MainActivity extends Activity {
 		long t = System.currentTimeMillis();
 		final String c = CookieManager.getInstance().getCookie(u);
 		final long ms = System.currentTimeMillis() - t;
+		t = System.currentTimeMillis();
+		final boolean same = c != null && c.equals(CookieManager.getInstance().getCookie(u));
+		final long again = System.currentTimeMillis() - t;  // nothing new: no long wait for the engine
 		CookieManager.getInstance().removeAllCookies(new ValueCallback<Boolean>() {
 			@Override
 			public void onReceiveValue(Boolean gone) {
 				String after = CookieManager.getInstance().getCookie(u);
-				boolean ok = c != null && c.contains("sid=new-1") && c.contains("old=old-2") && !c.contains("=no") && gone && after == null;
-				log("RESULT case=4 " + (ok ? "PASS" : "FAIL") + " cookies=" + c + " in " + ms + " ms, removed=" + gone + " after=" + after);
+				boolean ok = same && c.contains("sid=new-1") && c.contains("old=old-2") && !c.contains("=no") && gone && after == null;
+				log("RESULT case=4 " + (ok ? "PASS" : "FAIL") + " cookies=" + c + " in " + ms + " ms, again in " + again + " ms, removed=" + gone + " after=" + after);
 			}
 		});
 	}
