@@ -33,7 +33,7 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Moving gradients** move.
 - **Memory is given back** when an app has loaded a large page and then rests: the search page of a music player kept 67 MB of Java heap it no longer used.
 - **Signing in through a web page.** Apps that open a sign-in page (Google, for example) and then read the session from it found nothing and reported that signing in failed. Not yet tried with an account on a TV.
-- **Sign-in pages that load forever.** The TV's web engine offers Bluetooth and passkeys to web pages but never answers them. Google's page asks about Bluetooth as it opens, and loaded forever after the email. Pages are now told that there are none, as in Android's WebView. The page now goes on, but Google then refuses the sign-in ("This browser or app may not be secure"), because it does not accept browsers built into apps. Signing in with a Google account inside an app does not work.
+- **Sign-in pages that load forever.** The TV's web engine offers Bluetooth and passkeys to web pages but never answers them. Google's page asks about Bluetooth as it opens, and loaded forever after the email. Pages are now told that there are none, as in Android's WebView. The page now goes on, but Google then refuses the sign-in ("This browser or app may not be secure"), so signing in with a Google account inside an app does not work on the TV. The same apps are reported to sign in on Android devices; there the page runs in Android's own WebView, here in LG's web engine, which presents itself as an LG TV. Google does not say why it refuses.
 
 ## 0.2.262
 
