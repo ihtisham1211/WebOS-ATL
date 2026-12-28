@@ -179,6 +179,7 @@ Each app's card on the manager page has these settings. They apply the next time
 - **Apps that check their integrity, the device or their Google Play licence**, such as apps protected by PairIP, apps
   that check their licence with Google Play, or apps that need Google Play Integrity. They close or refuse to run, because ATL WebOS is not a certified Android device and merged bundles
   are not signed by the app's developer.
+- **Signing in with a Google account on a web page inside an app.** Google refuses it: "This browser or app may not be secure".
 - **Apps that need Google Play services** (Google sign-in, push notifications), and most streaming apps with
   Widevine DRM.
 - **64-bit-only apps.** The runtime is 32-bit, so apps that ship native code only for `arm64-v8a` don't run.
