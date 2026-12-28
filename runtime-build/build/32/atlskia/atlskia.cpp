@@ -1670,6 +1670,25 @@ template struct Reach<RecordOf, &SkRecordedDrawable::fRecord>;
 template struct Reach<ListOf, &SkRecordedDrawable::fDrawableList>;
 
 const SkRect EVERYWHERE = SkRect::MakeLTRB(-(1 << 20), -(1 << 20), 1 << 20, 1 << 20);
+/* with the statistics on: the layers of the frame being drawn. Each costs its pixels twice, once in it and once from it */
+bool g_root_stats = false;
+std::string g_layers;
+int g_layer_count = 0;
+void note_layer(SkCanvas *k, const char *why, const SkRect *local, const SkPaint *p)
+{
+	if (!g_root_stats || k->recordingContext() == nullptr)
+		return;
+	SkIRect d = k->getDeviceClipBounds();
+	if (local && !d.intersect(k->getTotalMatrix().mapRect(*local).roundOut()))
+		d.setEmpty();
+	if (++g_layer_count > 8 || d.width() * (int64_t)d.height() < 10000)
+		return;
+	char s[160];
+	snprintf(s, sizeof s, " [%s %dx%d alpha %.2f %s%s]", why, d.width(), d.height(), p ? p->getAlphaf() : 1,
+	         SkBlendMode_Name(p ? p->getBlendMode_or(SkBlendMode::kSrcOver) : SkBlendMode::kSrcOver), p && p->getColorFilter() ? " filter" : "");
+	g_layers += s;
+}
+
 unsigned long g_cull = 0; /* only a part of the window is drawn: what lies outside is left out (its buffer's epoch) */
 
 SkRect both(SkRect a, const SkRect &b) { return a.intersect(b) ? a : SkRect::MakeEmpty(); }
@@ -1775,8 +1794,13 @@ private:
 		SkRecords::Draw draw(k, nullptr, list ? list->begin() : nullptr, list ? list->count() : 0);
 		SkRect at = g_cull ? k->getLocalClipBounds() : EVERYWHERE;
 		for (int i = 0, n = rec->count(); i < n; i++)
-			if (!g_cull || SkRect::Intersects(bounds[i], at))
+			if (!g_cull || SkRect::Intersects(bounds[i], at)) {
+				if (g_root_stats && ops[i].type == SkRecords::SaveLayer_Type) {
+					const SkRecords::SaveLayer *op = (const SkRecords::SaveLayer *)ops[i].p;
+					note_layer(k, "drawn", op->bounds, op->paint);
+				}
 				rec->visit(i, draw);
+			}
 	}
 };
 
@@ -2009,8 +2033,12 @@ private:
 			SkPaint p = *layer;
 			p.setAlphaf(p.getAlphaf() * alpha);
 			k->clipRect(b, true);
+			note_layer(k, "node", &b, &p);
 			k->saveLayer(&b, &p);
 		} else if (alpha < 1) {
+			SkPaint p;
+			p.setAlphaf(alpha);
+			note_layer(k, "alpha", (flags & NF_CLIP) ? &b : nullptr, &p);
 			k->saveLayerAlphaf((flags & NF_CLIP) ? &b : nullptr, alpha);
 		}
 		if (flags & NF_CLIP)

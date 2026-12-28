@@ -1557,7 +1557,6 @@ void damage(Damage &d, const SkM44 &m, const SkRect &clip, P a, P b)
 bool g_root_alpha = getenv("ATL_SKIA_ROOT_ALPHA") != nullptr; /* test: always hand the window with alpha */
 long g_last_gpu = 0; /* GPUTotal at the end of the last frame (memory probe) */
 int g_root_state = 0;   /* 0 not decided, 1 on, -1 off */
-bool g_root_stats = false;
 
 #ifdef ATL_SKIA_GPU
 /* a GL texture of a window's size, drawn into while GTK does not hold it */
@@ -2109,10 +2108,12 @@ bool root_draw(void *node, void *snapshot, int w, int h, int scale)
 			        g_disk_cache->stored, g_disk_cache->dir.c_str());
 #endif
 		fprintf(stderr, "atlskia: window %dx%d frame %lu drawn by Skia%s: %u nodes, %u view pictures, %u not drawable, %zu holes, %.1f %% of it in %zu areas, "
-		        "%.1f ms; buffers %d (GTK holds %d, fences %ld), GPU cache %d items %zu KB, images %zu KB, GPUTotal %ld MB\n",
+		        "%.1f ms; buffers %d (GTK holds %d, fences %ld), GPU cache %d items %zu KB, images %zu KB, GPUTotal %ld MB; %d layers%s\n",
 		        pw, ph, g_root_frame, done ? " on the GPU" : "", f.nodes, f.pictures, f.unknown, f.holes.size(),
 		        100.0 * drawn / ((double)pw * ph), areas.size(),
-		        now_ms() - t0, bufs, held, fences, cache_n, cache_b >> 10, g_image_bytes >> 10, meminfo_mb("GPUTotal"));
+		        now_ms() - t0, bufs, held, fences, cache_n, cache_b >> 10, g_image_bytes >> 10, meminfo_mb("GPUTotal"), g_layer_count, g_layers.c_str());
+		g_layers.clear();
+		g_layer_count = 0;
 	}
 	return true;
 }
