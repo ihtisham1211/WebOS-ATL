@@ -37,6 +37,7 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Moving gradients** move.
 - **Memory is given back** when an app has loaded a large page and then rests: the search page of a music player kept 67 MB of Java heap it no longer used.
 - **Memory that stays level.** Animated shapes, text and paint objects gave no memory back: a music player grew by 8 MB a minute.
+- **Signing in through a web page.** Apps that open a sign-in page (Google, for example) and then read the session from it found nothing and reported that signing in failed. Not yet tried with an account on a TV.
 
 ## 0.2.261
 
