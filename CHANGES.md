@@ -33,6 +33,7 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Moving gradients** move.
 - **Memory is given back** when an app has loaded a large page and then rests: the search page of a music player kept 67 MB of Java heap it no longer used.
 - **Signing in through a web page.** Apps that open a sign-in page (Google, for example) and then read the session from it found nothing and reported that signing in failed. Not yet tried with an account on a TV.
+- **Sign-in pages that load forever.** The TV's web engine offers passkeys to web pages but never answers a request for one, so Google's page could wait forever after the email. Pages are now told that there are none, as in Android's WebView, and can ask for the password.
 
 ## 0.2.262
 
