@@ -84,6 +84,7 @@ use the assembled tree. Patch numbers specify application order.
 | 1900 | Hue, saturation and value of colours; `Canvas.skew`, `drawRGB`, `drawDoubleRoundRect`, `Paint.getFontSpacing`, `Bitmap.sameAs` |
 | 1910 | `postInvalidateDelayed`, `onVisibilityAggregated`, `onWindowVisibilityChanged`, `addContentView`, `setImageURI`, volume steps and muting |
 | 1920 | `CookieManager` reads and clears the cookies of the TV's web engine, so sign-in pages give the app its session |
+| 1930 | With the TV's web engine, an app's own user agent reaches its pages, and a page's `alert`, `confirm` and `prompt` reach the app |
 
 ## Read or compare the source
 

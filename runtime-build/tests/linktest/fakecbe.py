@@ -4,7 +4,7 @@ protocol. It answers "load" with started/finished, then reports the app-scheme l
 engine does: FAKE_MODE=aborted ("aborted <url>"), failed ("failed -302 <url>") or both (failed, then aborted).
 A page /cookies has cookies, which reach the engine's file at "cookies flush", as in the real one; FAKE_COOKIES=<file>
 is such a file of a real Chromium to use instead."""
-import os, re, shutil, socket, sqlite3, sys, threading, time
+import json, os, re, shutil, socket, sqlite3, sys, threading, time
 data = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--data='))
 mode = os.environ.get('FAKE_MODE', 'aborted')
 srv = socket.socket(); srv.bind(('127.0.0.1', 0)); srv.listen(1)
@@ -41,6 +41,18 @@ def store():
     for n, (h, k, v, e, pa, s, ttl, site) in enumerate(state['cookies']):
         db.execute('INSERT INTO cookies VALUES(?,?,?,?,?,?,?,?,?)', (n, h, site, k, v, e, pa, now + ttl * 1000000, s))
     db.commit(); db.close()
+def ask(i, name, val):  # a page's call into the app, answered by "ret <i> <value>"
+    emit('call %d %s %s' % (i, name, json.dumps(val)))
+    while i not in rets: time.sleep(0.01)
+    return json.loads(rets[i] or 'null')
+def dialogs(js):  # case 6: what the page's alert, confirm and prompt do in CbeEngine's script
+    ask(901, '__dlg', {'t': 0, 'm': 'a', 'd': ''})
+    yes = ask(902, '__dlg', {'t': 1, 'm': 'b', 'd': ''}).get('ok')
+    typed = ask(903, '__dlg', {'t': 2, 'm': 'c', 'd': 'd'}).get('s')
+    n = int(re.search(r'i:(\d+),v:r', js).group(1))
+    emit('call 904 __jsr ' + json.dumps({'i': n, 'v': 'undefined %s %s' % (str(yes).lower(), typed)}))
+rets = {}
+ua = ''
 for line in f:
     line = line.decode(errors='replace').rstrip('\n')
     cmd, _, arg = line.partition(' ')
@@ -48,10 +60,17 @@ for line in f:
     if cmd == 'cookies':
         if arg == 'clear': state['cookies'] = []
         threading.Timer(0.05, store).start()  # the engine writes on another thread, a little later
+    if cmd == 'ua': ua = arg
+    if cmd == 'ret':
+        i, _, v = arg.partition(' '); rets[int(i)] = v
+    if cmd == 'js' and "prompt('c'" in arg: threading.Thread(target=dialogs, args=(arg,)).start()
+    if cmd == 'js' and '/opened' in arg: emit('started'); emit('finished http://127.0.0.1:18765/opened')
     if cmd != 'load':
         continue
     if arg.endswith('/cookies'): state['cookies'] = COOKIES
-    emit('started'); emit('finished ' + arg); emit('progress 1.00')
+    emit('started')
+    if arg.endswith('/ua'): emit('title ua=' + (ua or 'engine'))
+    emit('finished ' + arg); emit('progress 1.00')
     if arg.startswith('file://'):
         m = re.search(r"location\.href='([^']+)'", open(arg[7:], errors='replace').read())
         if m: threading.Thread(target=link, args=(m.group(1),)).start()

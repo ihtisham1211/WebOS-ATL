@@ -1,0 +1,121 @@
+From 1817b6288335584ddba688c2cc3936579b929e53 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 16:10:04 -0600
+Subject: [PATCH] webkit: an app's user agent and a page's dialogs with the
+ TV's web engine
+
+WebSettings.setUserAgentString never reached the TV's engine: pages always saw the engine's own name. It is sent
+before a page loads, and goes back to the engine's own for a WebView that has not set one.
+
+A page's alert, confirm and prompt go to the app's WebChromeClient, as with WebKit; the engine answered them with
+cancel at once. Scripts that a page runs as its very first may still be earlier than ours.
+---
+ src/api-impl/android/webkit/CbeEngine.java   | 44 ++++++++++++++++++++
+ src/api-impl/android/webkit/WebSettings.java |  2 +-
+ 2 files changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index b48882d..32cb194 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -206,6 +206,7 @@ final class CbeEngine {
+ 		};
+ 		t.setDaemon(true);
+ 		t.start();
++		send("addscript", oneLine(DIALOGS));
+ 		System.err.println(TAG + "engine up in " + (System.currentTimeMillis() - t0) + " ms (port " + port + ")");
+ 	}
+ 
+@@ -320,12 +321,26 @@ final class CbeEngine {
+ 			send("bg", Integer.toHexString(argb));
+ 	}
+ 
++	/* WebSettings.setUserAgentString: the engine has one view, so the name goes back to the engine's own when the next
++	 * page belongs to a WebView without one */
++	private String userAgent = "";
++
++	private void sendUserAgent(WebView v) {
++		String ua = v.getSettings().userAgent;
++		if (ua == null)
++			ua = "";
++		if (!ua.equals(userAgent))
++			send("ua", ua);
++		userAgent = ua;
++	}
++
+ 	/* false: the page does not load, another WebView shows the engine or the helper ended */
+ 	boolean load(WebView v, String u) {
+ 		if (closed || !claim(v))
+ 			return false;
+ 		url = u;
+ 		cookiesStale = true;
++		sendUserAgent(v);
+ 		send("load", localOrigin(v, mapUrl(v, u)));
+ 		show(v);
+ 		return true;
+@@ -348,6 +363,7 @@ final class CbeEngine {
+ 					old.delete();
+ 			url = baseUrl;
+ 			cookiesStale = true;
++			sendUserAgent(v);
+ 			send("load", "file://" + f.getAbsolutePath());
+ 			show(v);
+ 			return true;
+@@ -721,6 +737,32 @@ final class CbeEngine {
+ 		           "if(r===undefined)r=null;window.atlBridge&&atlBridge.call('__jsr',{i:" + id + ",v:r});})()");
+ 	}
+ 
++	/* a page's alert, confirm and prompt go to the app's WebChromeClient; the engine answered them with cancel at once */
++	private static final String DIALOGS =
++		"(function(){var c=function(t,m,d){try{return JSON.parse(window.atlBridge&&atlBridge.call('__dlg'," +
++		"{t:t,m:m===undefined?'':String(m),d:d===undefined?'':String(d)}))||{};}catch(e){return {};}};" +
++		"window.alert=function(m){c(0,m);};window.confirm=function(m){return !!c(1,m).ok;};" +
++		"window.prompt=function(m,d){var r=c(2,m,d);return r.ok?r.s||'':null;};})()";
++
++	/* on the reader thread; the page waits at most 5 s for its answer (the helper) */
++	private String dialog(final JSONObject o) throws Exception {
++		final String[][] answer = new String[1][];
++		final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
++		post(new Runnable() {
++			public void run() {
++				WebView v = owner.get();
++				if (v != null)
++					answer[0] = v.internalScriptDialog(o.optInt("t"), url, o.optString("m"), o.optString("d"));
++				done.countDown();
++			}
++		}, 0);
++		boolean ok = done.await(4500, java.util.concurrent.TimeUnit.MILLISECONDS) && answer[0] != null && "1".equals(answer[0][0]);
++		JSONObject r = new JSONObject().put("ok", ok);
++		if (ok && answer[0][1] != null)
++			r.put("s", answer[0][1]);
++		return r.toString();
++	}
++
+ 	/* addJavascriptInterface: the object, on every page, calling back through the bridge (synchronous XHR) */
+ 	void addInterface(WebView v, String name, ArrayList<String> methods) {
+ 		StringBuilder js = new StringBuilder("(function(){var n=").append(JSONObject.quote(name)).append(",o={};[");
+@@ -881,6 +923,8 @@ final class CbeEngine {
+ 					WebView v = owner.get();
+ 					ret = v != null ? v.internalJavascriptInterfaceCall(p[2]) : "";
+ 					logCall(p[2], ret);
++				} else if (p.length == 3 && p[1].equals("__dlg")) {
++					ret = dialog(new JSONObject(p[2]));
+ 				} else if (p.length == 3 && p[1].equals("__jsr")) {
+ 					JSONObject o = new JSONObject(p[2]);
+ 					final ValueCallback<String> cb;
+diff --git a/src/api-impl/android/webkit/WebSettings.java b/src/api-impl/android/webkit/WebSettings.java
+index c7072c7..0b28871 100644
+--- a/src/api-impl/android/webkit/WebSettings.java
++++ b/src/api-impl/android/webkit/WebSettings.java
+@@ -19,7 +19,7 @@ public class WebSettings {
+ 		return WebView.androidUserAgent();
+ 	}
+ 
+-	private String userAgent;
++	String userAgent; // the app's own, null: the default
+ 
+ 	public String getUserAgentString() {
+ 		if (webview != 0)
+-- 
+2.56.0
+
