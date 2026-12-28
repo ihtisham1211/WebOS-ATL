@@ -22,6 +22,10 @@ same names.
 
 Use `UITEST_CASE=textlook` to check texts cut after some lines, letter spacing, and lines under and through text.
 
+Use `UITEST_CASE=seen` to check what views hear about being seen, and views that ask for their next frame.
+
+Use `UITEST_CASE=drawables` to check pictures with levels, frames and animated parts, and in-between colours.
+
 Use `UITEST_CASE=dialogfocus` to check that the focus frame is seen in a dialog.
 
 Use `UITEST_CASE=viewanimations` to check the animations of `android.view.animation` and their listeners.

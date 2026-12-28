@@ -54,6 +54,60 @@ final class Calls {
 	}
 
 	void start() {
+		check("colours", new Check() {
+			@Override public void run() {
+				float[] hsv = new float[3];
+				int[] colours = {Color.RED, Color.GREEN, Color.BLUE, 0xffff0080, 0xff808080};
+				float[] hues = {0, 120, 240, 329.88f, 0};
+				for (int i = 0; i < hues.length; i++) {
+					Color.RGBToHSV(Color.red(colours[i]), Color.green(colours[i]), Color.blue(colours[i]), hsv);
+					same("hue " + i, hsv, hues[i]);
+					if (Color.HSVToColor(hsv) != colours[i])
+						throw new AssertionError("back to " + Integer.toHexString(Color.HSVToColor(hsv)));
+				}
+				same("luminance", new float[] {Color.luminance(Color.GREEN), Color.luminance(0xff808080)}, 0.7152f, 0.2159f);
+			}
+		});
+		check("paint-and-bitmap", new Check() {
+			@Override public void run() {
+				android.graphics.Paint p = new android.graphics.Paint();
+				p.setTextSize(40);
+				float line = p.getFontSpacing();
+				if (line < 40 || line > 70)
+					throw new AssertionError("spacing " + line);
+				android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(40, 20, android.graphics.Bitmap.Config.ARGB_8888);
+				android.graphics.Canvas c = new android.graphics.Canvas(b);
+				c.drawRGB(0, 0, 255);
+				c.skew(1, 0); /* x + y: at the bottom the square is 20 further right */
+				p.setColor(Color.GREEN);
+				p.setAntiAlias(false);
+				c.drawRect(0, 0, 10, 20, p);
+				if (b.getPixel(5, 1) != Color.GREEN || b.getPixel(5, 18) != Color.BLUE || b.getPixel(23, 18) != Color.GREEN)
+					throw new AssertionError("skew " + Integer.toHexString(b.getPixel(5, 1)) + " " + Integer.toHexString(b.getPixel(5, 18)));
+				android.graphics.Bitmap same = b.copy(b.getConfig(), true);
+				if (!b.sameAs(same))
+					throw new AssertionError("a copy is not the same");
+				same.setPixel(3, 3, Color.RED);
+				if (b.sameAs(same))
+					throw new AssertionError("another picture is the same");
+			}
+		});
+		check("volume", new Check() {
+			@Override public void run() {
+				android.media.AudioManager m = (android.media.AudioManager)a.getSystemService(android.content.Context.AUDIO_SERVICE);
+				int music = android.media.AudioManager.STREAM_MUSIC, full = m.getStreamMaxVolume(music);
+				m.setStreamVolume(music, full, 0);
+				m.adjustStreamVolume(music, android.media.AudioManager.ADJUST_LOWER, 0);
+				int lower = m.getStreamVolume(music);
+				m.adjustStreamVolume(music, android.media.AudioManager.ADJUST_MUTE, 0);
+				boolean muted = m.isStreamMute(music);
+				m.adjustStreamVolume(music, android.media.AudioManager.ADJUST_UNMUTE, 0);
+				int back = m.getStreamVolume(music);
+				m.setStreamVolume(music, full, 0);
+				if (lower >= full || lower <= 0 || !muted || back != lower)
+					throw new AssertionError(full + ", " + lower + ", " + muted + ", " + back);
+			}
+		});
 		check("audio-session", new Check() {
 			@Override public void run() {
 				android.media.AudioManager m = (android.media.AudioManager)a.getSystemService(android.content.Context.AUDIO_SERVICE);

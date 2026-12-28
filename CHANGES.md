@@ -27,6 +27,10 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Progress bars in the app's colours,** and at the value the layout gives them.
 - **Views fade, slide and turn.** Animations of the older kind jumped to their end.
 - **Medium, light and black text** in an app's own font; they were shown as normal or bold.
+- **Self-drawn spinners and visualisers move**, and views an app lays over its page are shown.
+- **Colours an app mixes itself** (lighter, darker, by hue) are the right ones.
+- **Animated icons show and move**, and so do pictures made of frames; volume and battery icons follow their level.
+- **Colour animations** pass through the right colours, and springy ones swing over instead of stopping dead.
 - **The focus frame shows in dialogs**, and a dialog darkens the page behind it only as much as the app asks for.
 - **Bold headings** in an app that brings a font without a bold face, as on Android.
 - **Moving gradients** move.

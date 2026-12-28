@@ -157,6 +157,14 @@ public class MainActivity extends Activity {
 			new ViewAnimations(this).start();
 			return;
 		}
+		if ("drawables".equals(System.getenv("UITEST_CASE"))) {
+			new Drawables(this).start();
+			return;
+		}
+		if ("seen".equals(System.getenv("UITEST_CASE"))) {
+			new Seen(this).start();
+			return;
+		}
 		if ("dialogfocus".equals(System.getenv("UITEST_CASE"))) {
 			new DialogFocus(this).start();
 			return;
