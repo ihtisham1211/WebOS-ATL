@@ -5,10 +5,6 @@ Release notes: the section of a version is the text of its GitHub release.
 ## Unreleased
 
 - **Game controllers work in apps.** Controllers connected to the TV by USB or Bluetooth reach apps as on Android, several at once, with sticks, triggers and rumble, and can be plugged in while an app runs. In apps that do not know controllers, the stick and D-pad move the focus, A is OK and B is back. A TV can keep its input devices from apps (an OLED83C6 does): there they need root, see below. Not tried with a real controller yet.
-- **Apps learn what the TV has.** The volume was always reported as 0, which some players take for muted. USB devices, the sound output and the system's features are listed, and sensors a TV does not have are reported as missing. An app's page has a switch for a microphone (off by default).
-- **No screen saver over games and slide shows.** Apps that ask for the screen to stay on now get it, also with hardware video turned off.
-- **Apps notice the network.** Android TV apps learn that a TV is on its cable, and all apps are told when the network goes away and comes back. Before, an app that started offline stayed offline.
-- **4K video as a setting.** An app's page has a switch for video above 1080p (off by default, it needs more memory). The setting existed only as a file entry, and the display still reported 1080p to players.
 - **Missing hardware says so.** Recording to a file, cameras, the tuner and HDMI-CEC pretended to work and did nothing.
 - **Rooted TVs: more hardware and speed.** When Homebrew Channel runs as root, each app gets a small root helper while it is open. It opens game controllers the TV keeps from apps, gives the app a higher priority, and asks the TV to keep its processor and graphics chip at full speed. Seen working on an OLED83C6 (webOS 11.2), whose graphics chip has no such setting; controllers and USB devices are not tried on a TV yet. With **USB devices** turned on for an app (off by default), the app can also talk to USB devices such as serial adapters. USB drives stay out of reach. TVs without root work as before.
 - **Messages an app asks to get back arrive.** `PendingIntent.send` with a result did nothing; it now sends.
@@ -36,8 +32,19 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Bold headings** in an app that brings a font without a bold face, as on Android.
 - **Moving gradients** move.
 - **Memory is given back** when an app has loaded a large page and then rests: the search page of a music player kept 67 MB of Java heap it no longer used.
-- **Memory that stays level.** Animated shapes, text and paint objects gave no memory back: a music player grew by 8 MB a minute.
 - **Signing in through a web page.** Apps that open a sign-in page (Google, for example) and then read the session from it found nothing and reported that signing in failed. Not yet tried with an account on a TV.
+
+## 0.2.262
+
+- **webOS 3.4 with a PowerVR graphics chip.** The picture was garbled, because the graphics driver refused the programs that draw it. It should now be right, still drawn by the graphics chip. If a driver refuses them on another TV, the app starts again without the graphics chip.
+- **webOS 3: Flutter, Unity and other OpenGL apps.** They closed with their first picture and should now stay open.
+- **webOS 3: hardware video.** Videos started five seconds late and the processor decoded them. They now use LG's own player, without a switch. If it does not work on a TV, the video goes on in software. webOS 3 is still not officially supported, so reports from such TVs help.
+- **webOS 3: removing apps.** A removed app stayed in the list with "remove failed", and later could not be installed again. Both are fixed.
+- **webOS 4: small videos on TVs below full HD.** A video that does not fill the screen should now be at its right place and size.
+- **Smoother apps that need less memory.** Apps made with Jetpack Compose draw faster. Moving shapes and texts no longer take more and more memory while an app runs.
+- **The screen stays on when an app asks for it.** The TV's screen saver no longer comes up over games and slide shows.
+- **Apps know the TV better.** They see its real volume, sound output, USB devices and network connection, and they notice when the network goes away and comes back. They also get exact answers about which videos the TV can play.
+- **Two new switches on an app's page.** One allows videos above full HD, the other the microphone. Both are off by default.
 
 ## 0.2.261
 
