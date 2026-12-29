@@ -86,6 +86,8 @@ use the assembled tree. Patch numbers specify application order.
 | 1920 | `CookieManager` reads and clears the cookies of the TV's web engine, so sign-in pages give the app its session |
 | 1930 | With the TV's web engine, an app's own user agent reaches its pages, and a page's `alert`, `confirm` and `prompt` reach the app |
 | 1940 | With the TV's web engine, the app's own pages find its objects (`addJavascriptInterface`) from their first script on |
+| 1950 | A `Spinner` can have a background: apps with AppCompat's closed at the start |
+| 1960 | A job that waits for a change of content (a new photo) waits, instead of running again and again |
 
 ## Read or compare the source
 
