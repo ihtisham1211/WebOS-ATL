@@ -1,0 +1,99 @@
+From bdbcefb67e21d6e82c1ce97ecaa6a01842e0dd5c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 15:23:07 -0600
+Subject: [PATCH] api-impl: settings files are whole at every moment
+
+The old file was removed while the new one was not on the disk yet, so a
+power cut left the app's settings, often with its sign-in, empty. The
+new file is now written next to the old one and takes its place.
+---
+ .../android/app/SharedPreferencesImpl.java    | 51 +++++++------------
+ 1 file changed, 19 insertions(+), 32 deletions(-)
+
+diff --git a/src/api-impl/android/app/SharedPreferencesImpl.java b/src/api-impl/android/app/SharedPreferencesImpl.java
+index 2899999..a361741 100644
+--- a/src/api-impl/android/app/SharedPreferencesImpl.java
++++ b/src/api-impl/android/app/SharedPreferencesImpl.java
+@@ -561,39 +561,31 @@ public final class SharedPreferencesImpl implements SharedPreferences {
+ 
+ 	// Note: must hold mWritingToDiskLock
+ 	private void writeToFile(MemoryCommitResult mcr) {
+-		// Rename the current file so it may be used as a backup during the next read
+-		if (mFile.exists()) {
+-			if (!mcr.changesMade) {
+-				// If the file already exists, but no changes were
+-				// made to the underlying map, it's wasteful to
+-				// re-write the file.  Return as if we wrote it
+-				// out.
+-				mcr.setDiskWriteResult(true);
+-				return;
+-			}
+-			if (!mBackupFile.exists()) {
+-				if (!mFile.renameTo(mBackupFile)) {
+-					Slog.e(TAG, "Couldn't rename file " + mFile + " to backup file " + mBackupFile);
+-					mcr.setDiskWriteResult(false);
+-					return;
+-				}
+-			} else {
+-				mFile.delete();
+-			}
++		if (mFile.exists() && !mcr.changesMade) {
++			// If the file already exists, but no changes were
++			// made to the underlying map, it's wasteful to
++			// re-write the file.  Return as if we wrote it
++			// out.
++			mcr.setDiskWriteResult(true);
++			return;
+ 		}
+-		// Attempt to write the file, delete the backup and return true as atomically as
+-		// possible.  If any exception occurs, delete the new file; next time we will restore
+-		// from the backup.
++		// The new file is written next to the old one and then takes its place, so there is a whole one at every moment.
++		// (Before, the old one was removed while the new one was not on the disk yet: after a power cut the settings,
++		// often with the app's sign-in, were empty.) AOSP calls sync() here, on a thread of its own; apply() writes on
++		// the caller's thread in ATL, often the main one, and ext4 puts a file that replaces another on the disk before
++		// it records the new name.
++		// ponytail: a power cut can still lose the last seconds of changes; sync() once apply() has its own thread.
++		File newFile = new File(mFile.getPath() + ".new");
+ 		try {
+-			FileOutputStream str = createFileOutputStream(mFile);
++			FileOutputStream str = createFileOutputStream(newFile);
+ 			if (str == null) {
+ 				mcr.setDiskWriteResult(false);
+ 				return;
+ 			}
+ 			XmlUtils.writeMapXml(mcr.mapToWriteToDisk, str);
+-
+-			//FileUtils.sync(str);
+ 			str.close();
++			if (!newFile.renameTo(mFile))
++				throw new IOException("Couldn't rename " + newFile + " to " + mFile);
+ 			//ContextImpl.setFilePermissionsFromMode(mFile.getPath(), mMode, 0);
+ 			try {
+ 				final StructStat stat = Os.stat(mFile.getPath());
+@@ -604,7 +596,7 @@ public final class SharedPreferencesImpl implements SharedPreferences {
+ 			} catch (ErrnoException e) {
+ 				// Do nothing
+ 			}
+-			// Writing was successful, delete the backup file if there is one.
++			// Writing was successful, delete the backup file of an older version if there is one.
+ 			mBackupFile.delete();
+ 			mcr.setDiskWriteResult(true);
+ 			return;
+@@ -613,12 +605,7 @@ public final class SharedPreferencesImpl implements SharedPreferences {
+ 		} catch (IOException e) {
+ 			Slog.w(TAG, "writeToFile: Got exception:", e);
+ 		}
+-		// Clean up an unsuccessfully written file
+-		if (mFile.exists()) {
+-			if (!mFile.delete()) {
+-				Slog.e(TAG, "Couldn't clean up partially-written file " + mFile);
+-			}
+-		}
++		newFile.delete(); // the old file is still there
+ 		mcr.setDiskWriteResult(false);
+ 	}
+ }
+-- 
+2.56.0
+

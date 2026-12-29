@@ -73,7 +73,7 @@ ua = ''
 for line in f:
     line = line.decode(errors='replace').rstrip('\n')
     cmd, _, arg = line.partition(' ')
-    print('fakecbe: cmd', cmd, arg[:120], flush=True)
+    print('fakecbe: cmd', cmd, arg[:600], flush=True)
     if cmd == 'cookies':
         if arg == 'clear':
             with writing: state['cookies'] = []
@@ -82,6 +82,8 @@ for line in f:
     if cmd == 'ret':
         i, _, v = arg.partition(' '); rets[int(i)] = v
     if cmd == 'js' and "prompt('c'" in arg: threading.Thread(target=dialogs, args=(arg,)).start()
+    if cmd == 'js' and 'location.replace(' in arg:
+        u = json.loads(re.search(r'location\.replace\((".*?")\)', arg).group(1)); emit('started'); emit('finished ' + u)
     if cmd == 'js' and '/opened' in arg: emit('started'); emit('finished http://127.0.0.1:18765/opened')
     if cmd != 'load':
         continue

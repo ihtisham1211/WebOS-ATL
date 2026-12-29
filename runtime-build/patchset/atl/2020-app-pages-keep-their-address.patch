@@ -1,0 +1,63 @@
+From b4aaf5c866e92dc4e6af3c35e0c2679db7f6ca26 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 15:23:08 -0600
+Subject: [PATCH] webkit: an app's own pages keep their address
+
+With the TV's engine they come from a local server whose port was
+another one at every start. The engine keeps localStorage and IndexedDB
+under the address, port included, so a sign-in kept there was gone.
+The port now follows from the app and the origin.
+---
+ src/api-impl/android/webkit/CbeEngine.java | 22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index 0550906..098b244 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -17,6 +17,7 @@ import java.io.InputStreamReader;
+ import java.io.OutputStream;
+ import java.lang.ref.WeakReference;
+ import java.net.InetAddress;
++import java.net.InetSocketAddress;
+ import java.net.ServerSocket;
+ import java.net.Socket;
+ import java.net.URLDecoder;
+@@ -569,7 +570,7 @@ final class CbeEngine {
+ 		LocalOrigin(CbeEngine engine, String origin) throws IOException {
+ 			this.engine = engine;
+ 			this.origin = origin;
+-			server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
++			server = listen(engine.data + origin);
+ 			base = "http://127.0.0.1:" + server.getLocalPort();
+ 			byte[] b = new byte[16];
+ 			new SecureRandom().nextBytes(b);
+@@ -611,6 +612,25 @@ final class CbeEngine {
+ 			a.start();
+ 		}
+ 
++		/* The same port at every start: the engine keeps a page's localStorage and IndexedDB, often with the app's sign-in,
++		 * under its address, port included. One of 12000 below the range the system hands out itself (32768 and up),
++		 * chosen by app and origin; the next one if another program has it. */
++		private static ServerSocket listen(String name) throws IOException {
++			for (int i = 0;; i++) {
++				ServerSocket s = new ServerSocket();
++				s.setReuseAddress(true);  // connections of the last start may not have timed out yet
++				try {
++					s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),
++					                             i < 10 ? 20000 + (name.hashCode() & 0x7fffffff) % 12000 + i : 0), 50);
++					return s;
++				} catch (IOException e) {
++					s.close();
++					if (i == 10)
++						throw e;
++				}
++			}
++		}
++
+ 		/* the first load: the token sets the cookie, then a redirect to the page */
+ 		String firstUrl(String appUrl) {
+ 			String rest = appUrl.substring(origin.length());
+-- 
+2.56.0
+

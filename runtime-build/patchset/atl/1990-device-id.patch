@@ -1,0 +1,63 @@
+From 9a930b04cf935ce341febf9fe679812911995da4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 15:23:07 -0600
+Subject: [PATCH] api-impl: an ANDROID_ID per app and TV
+
+It was one fixed text for every app on every TV, so a service that ties
+a sign-in to the device saw all of them as one. As on Android 8 and
+later: 16 hex digits, random, another one per app, kept with the app's
+data.
+---
+ src/api-impl/android/provider/Settings.java | 29 ++++++++++++++++++++-
+ 1 file changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/src/api-impl/android/provider/Settings.java b/src/api-impl/android/provider/Settings.java
+index 209bf82..b120abf 100644
+--- a/src/api-impl/android/provider/Settings.java
++++ b/src/api-impl/android/provider/Settings.java
+@@ -15,6 +15,33 @@ public class Settings {
+ 
+ 		public static final String INSTALL_NON_MARKET_APPS = "install_non_market_apps";
+ 
++		private static String android_id;
++
++		/* ANDROID_ID was one fixed text for every app on every TV, so a service that ties a sign-in to the device saw all
++		 * of them as one. As on Android 8 and later: 16 hex digits, another one per app and TV, the same at every start. */
++		private static synchronized String androidId() {
++			if (android_id != null)
++				return android_id;
++			android.util.AtomicFile f = new android.util.AtomicFile(
++			    new java.io.File(android.os.Environment.getExternalStorageDirectory(), "atl_android_id"));
++			try {
++				String s = new String(f.readFully(), "US-ASCII");
++				if (s.matches("[0-9a-f]{16}"))
++					return android_id = s;
++			} catch (java.io.IOException e) {
++				// the first start
++			}
++			android_id = String.format("%016x", new java.security.SecureRandom().nextLong());
++			try {
++				java.io.FileOutputStream out = f.startWrite();
++				out.write(android_id.getBytes("US-ASCII"));
++				f.finishWrite(out);
++			} catch (java.io.IOException e) {
++				Slog.e(TAG, "ANDROID_ID not stored, it changes at the next start", e);
++			}
++			return android_id;
++		}
++
+ 		/* Settings had no put* at all, so any app that writes a
+ 		 * Secure setting died with NoSuchMethodError. Keep process-local overrides so
+ 		 * writes are readable back (same class as the getInt defaults below). */
+@@ -35,7 +62,7 @@ public class Settings {
+ 				return ov;
+ 			switch (key) {
+ 				case "android_id":
+-					return "_totally_an_androidID"; // TODO: is this a good ID? :P
++					return androidId();
+ 				case "advertising_id":
+ 					return "";
+ 				default:
+-- 
+2.56.0
+

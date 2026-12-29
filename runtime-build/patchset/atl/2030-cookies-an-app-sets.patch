@@ -1,0 +1,419 @@
+From 61a44543f611e5bf936621bd2483edb6f0080813 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 15:23:08 -0600
+Subject: [PATCH] webkit: setCookie with the TV's engine
+
+It did nothing, so an app could not put its sign-in back into a WebView.
+The engine has no call to set a cookie: the app's own are now kept in a
+file, getCookie has them too, and a page of the same site sets them in
+the engine before the app's page loads. Those without an expiry date
+are kept as well, as Android's WebView does.
+---
+ src/api-impl/android/webkit/CbeCookies.java   | 195 ++++++++++++++++--
+ src/api-impl/android/webkit/CbeEngine.java    |  36 +++-
+ .../android/webkit/CookieManager.java         |  18 +-
+ 3 files changed, 229 insertions(+), 20 deletions(-)
+
+diff --git a/src/api-impl/android/webkit/CbeCookies.java b/src/api-impl/android/webkit/CbeCookies.java
+index 4d9a8f3..8b4b010 100644
+--- a/src/api-impl/android/webkit/CbeCookies.java
++++ b/src/api-impl/android/webkit/CbeCookies.java
+@@ -4,25 +4,41 @@ import android.database.Cursor;
+ import android.database.DatabaseErrorHandler;
+ import android.database.sqlite.SQLiteDatabase;
+ import android.net.Uri;
++import android.util.AtomicFile;
+ 
+ import java.io.File;
+ import java.io.FileInputStream;
++import java.io.FileNotFoundException;
+ import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.io.RandomAccessFile;
++import java.net.HttpCookie;
+ import java.nio.charset.StandardCharsets;
+ import java.security.MessageDigest;
++import java.util.ArrayList;
+ import java.util.Arrays;
++import java.util.Collections;
++import java.util.Comparator;
++import java.util.HashMap;
++import java.util.Locale;
+ 
+ import javax.crypto.Cipher;
+ import javax.crypto.Mac;
+ import javax.crypto.spec.IvParameterSpec;
+ import javax.crypto.spec.SecretKeySpec;
+ 
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
+ /* The cookies of the TV's web engine (CbeEngine), read from the "Cookies" database of the profile the engine keeps for
+  * this app. The engine has no call that hands them out, JavaScript does not see HttpOnly ones (every sign-in cookie),
+  * and the helper's control port is open to the whole TV, so nothing of them goes through it.
+- * ponytail: cookies without an expiry date never reach the file and are missing here. */
++ * ponytail: cookies without an expiry date that a page set never reach the file and are missing here.
++ *
++ * The engine has no call to set one either. Those the app sets (CookieManager.setCookie) are kept in a file of ours, with
++ * and without an expiry date, as Android keeps both; get() has them too, and CbeEngine.load has a page of the same site
++ * set them in the engine (script()) before the app's own page loads. */
+ final class CbeCookies {
+ 	private static final String TAG = "WebView/cbe: ";
+ 	private static final long EPOCH_1601_MS = 11644473600000L;
+@@ -96,6 +112,139 @@ final class CbeCookies {
+ 		}
+ 	}
+ 
++	/* the app's own cookies: [{host, name, value, path, secure, site, at, exp, done}], times in ms, exp 0 without an expiry
++	 * date; an expired one stays, it hides or removes the engine's. done: the run that gave it to the engine */
++	private static JSONArray own;
++	private static final String RUN = Long.toHexString(System.currentTimeMillis());
++
++	private static AtomicFile ownFile(String data) {
++		return new AtomicFile(new File(data, "user-data/atl-cookies"));
++	}
++
++	private static JSONArray own(String data) {
++		if (own == null) {
++			own = new JSONArray();
++			try {
++				own = new JSONArray(new String(ownFile(data).readFully(), StandardCharsets.UTF_8));
++			} catch (FileNotFoundException e) {
++				// none yet
++			} catch (IOException | JSONException e) {
++				System.err.println(TAG + "the app's cookies not read: " + e);
++			}
++		}
++		return own;
++	}
++
++	private static void save(String data) {
++		AtomicFile f = ownFile(data);
++		FileOutputStream out = null;
++		try {
++			out = f.startWrite();
++			out.write(own.toString().getBytes(StandardCharsets.UTF_8));
++			f.finishWrite(out);
++		} catch (IOException e) {
++			f.failWrite(out);
++			System.err.println(TAG + "the app's cookies not stored: " + e);
++		}
++	}
++
++	private static String key(JSONObject c) {
++		return c.optString("host") + "\0" + c.optString("name") + "\0" + c.optString("path");
++	}
++
++	/* CookieManager.setCookie: a Set-Cookie line as url's server would send it; false if it is not one for that url */
++	static synchronized boolean set(String data, String url, String line) {
++		try {
++			Uri u = Uri.parse(url);
++			String host = u.getHost(), path = u.getPath(), site = null;
++			HttpCookie h = HttpCookie.parse(line).get(0);
++			if (host == null || data == null)
++				return false;
++			host = host.toLowerCase(Locale.ROOT);
++			String domain = h.getDomain();
++			if (domain != null && !domain.isEmpty()) {
++				domain = "." + domain.toLowerCase(Locale.ROOT).replaceFirst("^\\.", "");
++				if (!domainMatches(host, domain) || domain.indexOf('.', 1) < 0)
++					return false;
++				host = domain;
++			}
++			if (h.getPath() != null && h.getPath().startsWith("/"))
++				path = h.getPath();
++			else
++				path = path == null || path.lastIndexOf('/') <= 0 ? "/" : path.substring(0, path.lastIndexOf('/'));
++			for (String a : line.split(";")) {
++				if (a.trim().toLowerCase(Locale.ROOT).startsWith("samesite="))
++					site = a.trim().substring(9);
++			}
++			long now = System.currentTimeMillis(), age = h.getMaxAge();
++			JSONObject c = new JSONObject().put("host", host).put("name", h.getName()).put("value", h.getValue()).put("path", path)
++			                   .put("secure", h.getSecure()).put("site", site).put("at", now)
++			                   .put("exp", age == -1 ? 0 : age <= 0 ? 1 : now + Math.min(age, 400L * 86400) * 1000);
++			JSONArray all = new JSONArray();
++			for (int i = 0; i < own(data).length(); i++) {
++				if (!key(own.getJSONObject(i)).equals(key(c)))
++					all.put(own.getJSONObject(i));
++			}
++			own = all.put(c);
++			save(data);
++			return true;
++		} catch (IllegalArgumentException | JSONException e) {
++			return false;
++		}
++	}
++
++	/* removeAllCookies, removeSessionCookies; whether there were any */
++	static synchronized boolean removeOwn(String data, boolean onlySession) {
++		JSONArray all = new JSONArray();
++		int before = own(data).length();
++		for (int i = 0; onlySession && i < before; i++) {
++			if (own.optJSONObject(i).optLong("exp") != 0)
++				all.put(own.optJSONObject(i));
++		}
++		own = all;
++		if (before != all.length())
++			save(data);
++		return before != all.length();
++	}
++
++	/* the script that sets the app's cookies for url in a page of the same site, null if the engine has them all. Not
++	 * HttpOnly ones: a script can't, so they are set without it.
++	 * ponytail: a cookie of this name that a server has set HttpOnly stays as it is. */
++	static synchronized String script(String data, String url) {
++		StringBuilder js = new StringBuilder();
++		for (JSONObject c : ownFor(data, url, true))
++			js.append("document.cookie=").append(JSONObject.quote(c.optString("name") + "=" + c.optString("value") + "; Path=" + c.optString("path") +
++			    (c.optString("host").startsWith(".") ? "; Domain=" + c.optString("host").substring(1) : "") + (c.optBoolean("secure") ? "; Secure" : "") +
++			    (c.has("site") ? "; SameSite=" + c.optString("site") : "") +
++			    (c.optLong("exp") == 0 ? "" : "; Max-Age=" + Math.max(0, (c.optLong("exp") - System.currentTimeMillis()) / 1000)))).append(";");
++		return js.length() == 0 ? null : js.toString();
++	}
++
++	static synchronized void scriptDone(String data, String url) {
++		for (JSONObject c : ownFor(data, url, true)) {
++			try {
++				c.put("done", RUN);
++			} catch (JSONException e) {
++			}
++		}
++		save(data);
++	}
++
++	/* toSet: those the engine does not have, whatever their path; one without an expiry date is gone when the engine ends */
++	private static ArrayList<JSONObject> ownFor(String data, String url, boolean toSet) {
++		ArrayList<JSONObject> out = new ArrayList<JSONObject>();
++		Uri u = Uri.parse(url);
++		String host = u.getHost(), path = u.getPath() == null || u.getPath().isEmpty() ? "/" : u.getPath();
++		for (int i = 0; host != null && data != null && i < own(data).length(); i++) {
++			JSONObject c = own.optJSONObject(i);
++			if (!domainMatches(host.toLowerCase(Locale.ROOT), c.optString("host")) || c.optBoolean("secure") && !"https".equalsIgnoreCase(u.getScheme()))
++				continue;
++			if (toSet ? !c.has("done") || c.optLong("exp") == 0 && !c.optString("done").equals(RUN) : pathMatches(path, c.optString("path")))
++				out.add(c);
++		}
++		return out;
++	}
++
+ 	/* the number of stored cookies, -1 if the file could not be read */
+ 	static int count(File db) {
+ 		if (db == null)
+@@ -120,28 +269,30 @@ final class CbeCookies {
+ 
+ 	/* "name=value; name2=value2" as a request to url sends them, null if there are none. A cookie for url that can't be
+ 	 * read makes the whole answer null: an app would take a part of a sign-in for all of it. */
+-	static String get(File db, String url) {
+-		if (db == null)
+-			return null;
++	static synchronized String get(String data, String url) {
++		File db = file(data);
+ 		Uri u = Uri.parse(url);
+ 		String host = u.getHost(), path = u.getPath();
+ 		if (host == null)
+ 			return null;
+-		host = host.toLowerCase(java.util.Locale.ROOT);
++		host = host.toLowerCase(Locale.ROOT);
+ 		if (path == null || path.isEmpty())
+ 			path = "/";
+ 		long now = (System.currentTimeMillis() + EPOCH_1601_MS) * 1000;
+-		StringBuilder out = new StringBuilder();
+-		int n = 0;
+-		try {
++		ArrayList<Object[]> found = new ArrayList<Object[]>();  // path, time, "name=value"
++		HashMap<String, JSONObject> mine = new HashMap<String, JSONObject>();
++		for (JSONObject c : ownFor(data, url, false))
++			mine.put(key(c), c);
++		if (db != null) try {
+ 			SQLiteDatabase d = open(db);
+ 			try {
+-				Cursor c = d.rawQuery("SELECT * FROM cookies ORDER BY length(path) DESC, creation_utc", null);
++				Cursor c = d.rawQuery("SELECT * FROM cookies", null);
+ 				try {
+ 					int cHost = c.getColumnIndexOrThrow("host_key"), cPath = c.getColumnIndexOrThrow("path"),
+ 					    cName = c.getColumnIndexOrThrow("name"), cValue = c.getColumnIndexOrThrow("value"),
+ 					    cEnc = c.getColumnIndexOrThrow("encrypted_value"), cSecure = c.getColumnIndex("is_secure"),
+-					    cExpires = c.getColumnIndexOrThrow("expires_utc"), cSite = c.getColumnIndex("top_frame_site_key");
++					    cExpires = c.getColumnIndexOrThrow("expires_utc"), cSite = c.getColumnIndex("top_frame_site_key"),
++					    cCreated = c.getColumnIndexOrThrow("creation_utc"), cUpdated = c.getColumnIndex("last_update_utc");
+ 					if (cSecure < 0)
+ 						cSecure = c.getColumnIndexOrThrow("secure");  // webOS 4
+ 					while (c.moveToNext()) {
+@@ -155,9 +306,14 @@ final class CbeCookies {
+ 							continue;
+ 						if (cSite >= 0 && c.getString(cSite) != null && !c.getString(cSite).isEmpty())
+ 							continue;  // belongs to a page inside another site's page
++						String key = domain + "\0" + c.getString(cName) + "\0" + c.getString(cPath);
++						long at = Math.max(c.getLong(cCreated), cUpdated < 0 ? 0 : c.getLong(cUpdated));
++						if (mine.containsKey(key) && (mine.get(key).optLong("at") + EPOCH_1601_MS) * 1000 >= at)
++							continue;  // the app has set it since
++						mine.remove(key);
+ 						byte[] enc = c.getBlob(cEnc);
+ 						String value = enc == null || enc.length == 0 ? c.getString(cValue) : decrypt(enc, domain);
+-						out.append(n++ == 0 ? "" : "; ").append(c.getString(cName)).append('=').append(value);
++						found.add(new Object[] {c.getString(cPath), c.getLong(cCreated), c.getString(cName) + "=" + value});
+ 					}
+ 				} finally {
+ 					c.close();
+@@ -169,8 +325,21 @@ final class CbeCookies {
+ 			System.err.println(TAG + "cookies for " + host + " not read: " + e);
+ 			return null;
+ 		}
+-		System.err.println(TAG + n + " cookies for " + host);
+-		return n == 0 ? null : out.toString();
++		for (JSONObject c : mine.values()) {
++			if (c.optLong("exp") == 0 || c.optLong("exp") > System.currentTimeMillis())
++				found.add(new Object[] {c.optString("path"), (c.optLong("at") + EPOCH_1601_MS) * 1000, c.optString("name") + "=" + c.optString("value")});
++		}
++		Collections.sort(found, new Comparator<Object[]>() {  // the longest path first, then the oldest
++			public int compare(Object[] a, Object[] b) {
++				int l = ((String)b[0]).length() - ((String)a[0]).length();
++				return l != 0 ? l : ((Long)a[1]).compareTo((Long)b[1]);
++			}
++		});
++		StringBuilder out = new StringBuilder();
++		for (Object[] c : found)
++			out.append(out.length() == 0 ? "" : "; ").append(c[2]);
++		System.err.println(TAG + found.size() + " cookies for " + host);
++		return found.isEmpty() ? null : out.toString();
+ 	}
+ 
+ 	static boolean domainMatches(String host, String domain) {
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index 098b244..a1d8e17 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -222,7 +222,26 @@ final class CbeEngine {
+ 			for (int i = 0; i < tries && CbeCookies.changes(CbeCookies.file(data)) == before; i++)
+ 				android.os.SystemClock.sleep(20);
+ 		}
+-		return CbeCookies.get(CbeCookies.file(data), u);
++		return CbeCookies.get(data, u);
++	}
++
++	/* the page that takes the app's cookies before the app's own (load), its script, and the app's page */
++	private volatile String cookiePage, cookieScript, cookieThen;
++
++	/* true: an event of that page, not for the app */
++	private boolean cookieEvent(String ev, String arg) {
++		String page = cookiePage;
++		if (page == null || ev.equals("gone") || ev.equals("backtop"))
++			return false;
++		if (ev.equals("finished") && arg.startsWith(originOf(page) + "/")) {
++			cookiePage = null;
++			send("js", "/*private*/" + cookieScript + "location.replace(" + JSONObject.quote(cookieThen) + ")");
++			CbeCookies.scriptDone(data, page);
++		} else if (ev.equals("finished") || ev.equals("failed") && arg.contains(page)) {
++			cookiePage = null;  // the site is not reached, or sends its visitors elsewhere: the app's page as it is
++			send("load", cookieThen);
++		}
++		return true;
+ 	}
+ 
+ 	static void flushCookies() {
+@@ -236,6 +255,8 @@ final class CbeEngine {
+ 	static void clearCookies(final ValueCallback<Boolean> done) {
+ 		final String data = System.getenv("ATL_CBE_DATA");
+ 		final CbeEngine e = prestarted ? get() : instance;
++		if (data != null)
++			CbeCookies.removeOwn(data, false);
+ 		if (e != null && !e.closed) {
+ 			e.cookiesStale = true;
+ 			e.send("cookies", "clear");
+@@ -414,7 +435,15 @@ final class CbeEngine {
+ 		url = u;
+ 		cookiesStale = true;
+ 		sendUserAgent(v);
+-		send("load", localOrigin(v, mapUrl(v, u)));
++		String to = localOrigin(v, mapUrl(v, u)), js = to != null && to.equals(u) && u.startsWith("http") ? CbeCookies.script(data, u) : null;
++		cookiePage = null;
++		if (js != null && originOf(u) != null) {
++			cookieScript = js;
++			cookieThen = u;
++			cookiePage = originOf(u) + "/robots.txt";  // small, and on every site, if only as "not found"
++			to = cookiePage;
++		}
++		send("load", to);
+ 		show(v);
+ 		return true;
+ 	}
+@@ -436,6 +465,7 @@ final class CbeEngine {
+ 				if (old.lastModified() < System.currentTimeMillis() - 600000)
+ 					old.delete();
+ 			url = baseUrl;
++			cookiePage = null;
+ 			cookiesStale = true;
+ 			sendUserAgent(v);
+ 			send("load", "file://" + f.getAbsolutePath());
+@@ -1069,6 +1099,8 @@ final class CbeEngine {
+ 		}
+ 		if (ev.equals("started") || ev.equals("finished"))
+ 			cookiesStale = true;
++		if (cookieEvent(ev, arg))
++			return;
+ 		post(new Runnable() {
+ 			public void run() {
+ 				WebView v = owner.get();
+diff --git a/src/api-impl/android/webkit/CookieManager.java b/src/api-impl/android/webkit/CookieManager.java
+index 1ac8f4c..f52f3dd 100644
+--- a/src/api-impl/android/webkit/CookieManager.java
++++ b/src/api-impl/android/webkit/CookieManager.java
+@@ -41,8 +41,9 @@ public class CookieManager {
+ 		callBack(callback, false);
+ 	}
+ 
++	/* with the TV's engine: those the app has set; the engine's own are gone when it ends */
+ 	public void removeSessionCookies(ValueCallback<Boolean> callback) {
+-		callBack(callback, false);
++		callBack(callback, WebView.CBE && CbeCookies.removeOwn(System.getenv("ATL_CBE_DATA"), true));
+ 	}
+ 
+ 	private static void callBack(final ValueCallback<Boolean> callback, final boolean value) {
+@@ -60,7 +61,10 @@ public class CookieManager {
+ 	/* setCookie with a callback (API 21) was a generated stub: the cookie was never set */
+ 	public void setCookie(String url, String value, ValueCallback<Boolean> callback) {
+ 		boolean ok = WebView.REAL && WebView.lib() && url != null && value != null;
+-		setCookie(url, value);
++		if (WebView.CBE)
++			ok = url != null && value != null && CbeCookies.set(System.getenv("ATL_CBE_DATA"), url.contains("://") ? url : "https://" + url, value);
++		else
++			setCookie(url, value);
+ 		callBack(callback, ok);
+ 	}
+ 
+@@ -76,7 +80,9 @@ public class CookieManager {
+ 		removeAllCookies(null);
+ 	}
+ 
+-	public void removeSessionCookie() {}
++	public void removeSessionCookie() {
++		removeSessionCookies(null);
++	}
+ 
+ 	public void flush() {
+ 		if (WebView.CBE)
+@@ -84,7 +90,7 @@ public class CookieManager {
+ 	}
+ 
+ 	/* The TV's engine: this was always "", so an app whose sign-in page had just finished found no cookies in it and
+-	 * reported that signing in failed. (Setting one is not possible there yet: setCookie answers false.) */
++	 * reported that signing in failed. */
+ 	public String getCookie(String url) {
+ 		if (WebView.CBE && url != null)
+ 			return CbeEngine.cookies(url.contains("://") ? url : "https://" + url);
+@@ -96,7 +102,9 @@ public class CookieManager {
+ 	}
+ 
+ 	public void setCookie(String url, String value) {
+-		if (WebView.REAL && WebView.lib() && url != null && value != null)
++		if (WebView.CBE)
++			setCookie(url, value, null);
++		else if (WebView.REAL && WebView.lib() && url != null && value != null)
+ 			native_setCookie(url.contains("://") ? url : "https://" + url, value);
+ 	}
+ 
+-- 
+2.56.0
+

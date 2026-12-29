@@ -95,6 +95,11 @@ use the assembled tree. Patch numbers specify application order.
 | 1960 | A job that waits for a change of content (a new photo) waits, instead of running again and again |
 | 1970 | Game controllers: buttons, sticks, triggers, rumble and focus moves, also in native activities (`tests/padtest`) |
 | 1980 | USB devices and protected input nodes through the helper on a rooted TV (`tests/hwtest`); without root nothing changes |
+| 1990 | `ANDROID_ID`: 16 hex digits per app and TV, the same at every start |
+| 2000 | `AccountManager` keeps accounts, passwords, data and tokens over a restart (`tests/session`) |
+| 2010 | A settings file is whole at every moment, also after a power cut |
+| 2020 | With the TV's web engine, an app's own pages keep their address, and with it their `localStorage` |
+| 2030 | With the TV's web engine, `CookieManager.setCookie` works, and the app's cookies without an expiry date stay |
 
 ## Read or compare the source
 

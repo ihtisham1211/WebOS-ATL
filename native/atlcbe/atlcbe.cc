@@ -276,7 +276,19 @@ bool h_error_page(void*, bool, int code, const S* url, const S*) {
 }
 bool h_false(void*) { return false; }
 void h_started(void*) { emit("started"); }
-void h_finished(void*, const S* url) { emit("finished %s", cs(url)); }
+// The engine writes its cookies up to 30 s late and has no orderly end here: a sign-in shortly before the app was closed
+// was lost. So it is told to store them when a page has loaded, when it is hidden and before it ends.
+bool store_cookies() {
+  void* p = E.profile ? E.profile() : nullptr;
+  if (!p || !E.profile_flush)
+    return false;
+  E.profile_flush(p);
+  return true;
+}
+void h_finished(void*, const S* url) {
+  emit("finished %s", cs(url));
+  store_cookies();
+}
 // a URL's scheme for the log ("myapp"), never the rest: a sign-in redirect carries its one-time code in the URL
 S scheme_of(const S* url) {
   S u = url ? *url : S();
@@ -1021,9 +1033,7 @@ int owner_wait(void*) {
   return 0;
 }
 
-struct Cmd {
-  char* line;
-};
+int leave(void*) { _exit(0); }
 int run_cmd(void* p) {
   char* line = (char*)p;
   char* arg = strchr(line, ' ');
@@ -1031,7 +1041,7 @@ int run_cmd(void* p) {
     *arg++ = 0;
   else
     arg = (char*)"";
-  logf("cmd %s %.200s", line, arg);
+  logf("cmd %s %.200s", line, strncmp(arg, "/*private*/", 11) ? arg : "(sets cookies)");
   if (!strcmp(line, "load")) {
     E.load_url(g_view, S(arg));
   } else if (!strcmp(line, "addscript")) {
@@ -1078,8 +1088,10 @@ int run_cmd(void* p) {
     }
     step("running (window shown)");
   } else if (!strcmp(line, "hide") || !strcmp(line, "unfocus")) {
-    if (!strcmp(line, "hide"))
+    if (!strcmp(line, "hide")) {
       g_show_wanted = false;  // a show still waiting for the app window is dropped
+      store_cookies();
+    }
     if (g_win && O.group && E.waw_focus_owner)
       E.waw_focus_owner(g_win);
     E.focus(g_view, false);
@@ -1104,13 +1116,15 @@ int run_cmd(void* p) {
     void* p = E.profile ? E.profile() : nullptr;
     if (p && !strcmp(arg, "clear") && E.profile_remove)
       E.profile_remove(p, 1 << 2);  // REMOVE_COOKIES, in every engine version
-    if (p && E.profile_flush)
-      E.profile_flush(p);
-    else
+    if (!store_cookies())
       logf("cookies: this engine has no call to store them");
   } else if (!strcmp(line, "quit")) {
+    // the page goes first: the engine writes a page's localStorage seconds late, or once no page uses it any more
     logf("quit");
-    _exit(0);
+    if (g_view)
+      E.load_url(g_view, S("about:blank"));
+    store_cookies();
+    E.g_timeout_add(500, leave, nullptr);  // the engine writes on another thread and does not say when it is done
   }
   free(line);
   return 0;
@@ -1283,7 +1297,10 @@ void* parent_watch(void*) {
     sleep(2);
     if (getppid() != g_parent) {
       logf("parent %d gone: exiting", (int)g_parent);
-      _exit(0);
+      if (g_view)
+        E.g_idle_add(run_cmd, strdup("quit"));
+      sleep(g_view ? 3 : 0);
+      _exit(0);  // the engine's own thread hangs, or there is no page yet
     }
   }
   return nullptr;

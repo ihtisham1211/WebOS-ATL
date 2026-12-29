@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Bench test for atlcbe's JavaScript bridge (bridge_thread in atlcbe.cc), no TV or web engine needed.
+"""Bench test for atlcbe's JavaScript bridge (bridge_thread in atlcbe.cc) and for the moments it has the engine
+store its cookies, no TV or web engine needed.
 
   python3 native/atlcbe/bridgetest.py      (Linux, builds with the host g++; elsewhere, from the repo's root:
   docker run --rm -v "$PWD":/w:ro gcc:15 python3 /w/native/atlcbe/bridgetest.py)
@@ -15,8 +16,26 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN = """#include "%s/atlcbe.cc"
-int main(int, char** argv) {
+unsigned now(int (*f)(void*), void* p) { f(p); return 1; }
+unsigned later(unsigned ms, int (*f)(void*), void* p) { usleep(ms * 1000); f(p); return 1; }
+int main(int argc, char** argv) {
   signal(SIGPIPE, SIG_IGN);  // as Chromium does
+  if (argc > 2) {  // cookies: which orders reach the engine
+    static char view;
+    g_view = &view;
+    E.profile = []() -> void* { return &view; };
+    E.profile_flush = [](void*) { puts("flush"); fflush(stdout); };
+    E.load_url = [](void*, const S&) {};
+    E.focus = E.visible = [](void*, bool) {};
+    E.g_idle_add = now;
+    E.g_timeout_add = later;
+    S url("https://a.b/");
+    if (!strcmp(argv[2], "finished")) h_finished(nullptr, &url);
+    else if (!strcmp(argv[2], "parent")) { g_parent = getppid(); parent_watch(nullptr); }
+    else run_cmd(strdup(argv[2]));
+    puts("still here");
+    return 0;
+  }
   O.sock = argv[1];
   printf("%%d\\n", start_bridge());
   fflush(stdout);
@@ -30,6 +49,15 @@ def main():
         exe, sock = os.path.join(tmp, "bridge"), os.path.join(tmp, "s")
         subprocess.run(["g++", "-std=gnu++11", "-O2", "-Wall", "-x", "c++", "-", "-o", exe, "-ldl", "-lpthread"],
                        input=MAIN % HERE, text=True, check=True)
+        bad = 0
+        for what, want in (("finished", "flush still here"), ("hide", "flush still here"), ("quit", "flush"), ("parent", "flush")):
+            # parent: the shell that started it ends, as an app does
+            got = " ".join(subprocess.run(["sh", "-c", '"$0" "$1" "$2" & sleep 0.5' if what == "parent" else '"$0" "$1" "$2"; :', exe, sock, what],
+                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20).stdout.split("\n")).strip()
+            print("%s cookies at %s: %s" % ("ok  " if got == want else "FAIL", what, got or "not stored"))
+            bad += got != want
+        if bad:
+            return 1
         p = subprocess.Popen([exe, sock], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:
             return run(int(p.stdout.readline()), sock)
