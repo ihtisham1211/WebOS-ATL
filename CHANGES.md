@@ -27,6 +27,9 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Colours an app mixes itself** (lighter, darker, by hue) are the right ones.
 - **No hitch after a pause.** Two seconds without a key press threw away all letters, shapes and covers kept on the graphics chip, and the next press had to build them again. They now stay for 30 seconds.
 - **Animated icons show and move**, and so do pictures made of frames; volume and battery icons follow their level.
+- **Apps with Material's progress bar start** instead of closing at once.
+- **Letter-spaced text is whole.** The last letters of buttons and labels were cut or moved to a second line.
+- **Sign-ins in the TV's browser engine no longer lock its cookies**, which hung the app until it was restarted.
 - **OK in a video player whose controls are hidden** reaches the app again; some apps got a DOWN instead.
 - **Sign-ins on webOS 10 and webOS 4.** Apps can read the session of a sign-in page there too.
 - **Colour animations** pass through the right colours, and springy ones swing over instead of stopping dead.

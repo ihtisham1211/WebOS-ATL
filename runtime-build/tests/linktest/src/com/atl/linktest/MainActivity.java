@@ -19,7 +19,7 @@ import android.webkit.WebViewClient;
 /** linktest: a page hands a link to the app's own scheme (atltest://...?code=N) back to the app, as a sign-in page
  * does with its OAuth redirect. Android's WebView asks shouldOverrideUrlLoading, and when the app lets it load,
  * calls onPageStarted with that URL (an app's sign-in SDK reads its code there) and onReceivedError (ERROR_UNSUPPORTED_SCHEME).
- * Seven cases, one after the other:
+ * Eight cases, one after the other:
  *   1 js:       a page sets location.href to atltest://js?code=1; the app lets it load (reads it in onPageStarted)
  *   2 redirect: http://127.0.0.1:18765/redir answers 302 with atltest://redirect?code=2 (a server redirect, as a
  *               sign-in page does; linkredir.py serves it on the TV, fakecbe.py stands in for it on the harness)
@@ -31,6 +31,7 @@ import android.webkit.WebViewClient;
  *   6 dialogs:  the page's alert, confirm and prompt reach the WebChromeClient, and its answers the page; a link that
  *               asks for a new window then opens in the same WebView (that crashed the engine)
  *   7 first:    the page's first script finds the app's object (addJavascriptInterface), and the page keeps its doctype
+ *   8 churn:    a page that gets new cookies all the time: getCookie answers every time, and the engine can go on writing
  * Every callback is logged as "LK ..."; the end is "LK RESULT case=<n> PASS|FAIL ..." per case. */
 public class MainActivity extends Activity {
 	static void log(String s) {
@@ -78,6 +79,8 @@ public class MainActivity extends Activity {
 				log("onPageFinished " + u);
 				if (stage == 4 && u.endsWith("/cookies"))
 					cookies(u);
+				if (u.endsWith("/churn"))
+					churn(u);
 				if (stage == 5 && u.endsWith("/ua"))
 					name(v);
 				if (stage == 6 && (u.endsWith("/dialogs") || u.endsWith("/opened")))
@@ -167,6 +170,41 @@ public class MainActivity extends Activity {
 		log("RESULT case=5 " + (ok ? "PASS" : "FAIL") + " " + named + "; after null " + t);
 	}
 
+	/* five seconds of reading against the engine's writing; then the engine must still be able to remove them all */
+	void churn(final String u) {
+		new Thread() {
+			@Override
+			public void run() {
+				int n = 0, bad = 0;
+				long longest = 0, end = System.currentTimeMillis() + 5000;
+				java.util.HashSet<String> all = new java.util.HashSet<String>();
+				while (System.currentTimeMillis() < end) {
+					long t = System.currentTimeMillis();
+					String c = CookieManager.getInstance().getCookie(u);
+					longest = Math.max(longest, System.currentTimeMillis() - t);
+					n++;
+					String[] ab = c == null ? new String[0] : c.replaceAll("[^0-9;]", "").split(";");
+					if (ab.length != 2 || Math.abs(Integer.parseInt(ab[0]) - Integer.parseInt(ab[1])) > 1)
+						bad++;
+					else
+						all.add(c);
+				}
+				final String s = n + " reads, " + bad + " bad, " + all.size() + " different, longest " + longest + " ms";
+				final boolean ok = n >= 20 && bad == 0 && all.size() > n / 4 && longest < 1500;
+				h.post(new Runnable() {
+					public void run() {
+						CookieManager.getInstance().removeAllCookies(new ValueCallback<Boolean>() {
+							@Override
+							public void onReceiveValue(Boolean gone) {
+								log("RESULT case=8 " + (ok && gone ? "PASS " : "FAIL ") + s + ", removed=" + gone);
+							}
+						});
+					}
+				});
+			}
+		}.start();
+	}
+
 	void next() {
 		if (stage > 0 && stage < 4) {
 			String want = "atltest://" + (stage == 2 ? "redirect" : "js") + "?code=" + stage;
@@ -203,6 +241,9 @@ public class MainActivity extends Activity {
 			}, "LkApp");
 			web.loadDataWithBaseURL("https://linktest.invalid/", "<!DOCTYPE html><html><head><script>document.title='first='+typeof LkApp+' '" +
 			                        "+LkApp.hello()+' '+document.compatMode+' \u00e9'</script></head><body>7</body></html>", "text/html", "utf-8", null);
+		} else if (stage == 8) {
+			log("case 8: cookies that change all the time");
+			web.loadUrl("http://127.0.0.1:18765/churn");
 		} else {
 			log("DONE");
 			return;
