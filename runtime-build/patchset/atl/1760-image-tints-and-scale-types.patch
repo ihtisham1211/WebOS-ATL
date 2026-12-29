@@ -1,4 +1,4 @@
-From 63d7a1567c17db6b35094361bc18e3c6e044f88d Mon Sep 17 00:00:00 2001
+From 41279a8c3422ed8ffec1b23263cc4ca4a3ac898a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 18:40:50 -0600
 Subject: [PATCH] ImageView: tints, colour filters, scale types and
@@ -657,7 +657,7 @@ index 1c3215f..ee7f8db 100644
 -	protected void native_setScaleType(long widget, int scale_type) {}
  }
 diff --git a/src/api-impl/android/widget/ImageView.java b/src/api-impl/android/widget/ImageView.java
-index 35fc309..5534633 100644
+index 35fc309..4541cdb 100644
 --- a/src/api-impl/android/widget/ImageView.java
 +++ b/src/api-impl/android/widget/ImageView.java
 @@ -9,6 +9,7 @@ import android.graphics.ColorFilter;
@@ -680,7 +680,7 @@ index 35fc309..5534633 100644
  
  	public ImageView(Context context) {
  		this(context, null);
-@@ -39,19 +45,17 @@ public class ImageView extends View {
+@@ -39,17 +45,15 @@ public class ImageView extends View {
  		haveCustomMeasure = false;
  		TypedArray a = context.obtainStyledAttributes(attrs, com.android.internal.R.styleable.ImageView, defStyleAttr, defStyleRes);
  		if (a.hasValue(com.android.internal.R.styleable.ImageView_tint))
@@ -699,13 +699,11 @@ index 35fc309..5534633 100644
 +			setImageDrawable(drawable);
  		maxWidth = a.getDimensionPixelSize(com.android.internal.R.styleable.ImageView_maxWidth, Integer.MAX_VALUE);
  		maxHeight = a.getDimensionPixelSize(com.android.internal.R.styleable.ImageView_maxHeight, Integer.MAX_VALUE);
++		if (a.getBoolean(com.android.internal.R.styleable.ImageView_adjustViewBounds, false))
++			setAdjustViewBounds(true); /* before the scale type: it sets FIT_CENTER */
  		if (a.hasValue(com.android.internal.R.styleable.ImageView_scaleType))
  			setScaleType(scaletype_from_int[a.getInt(com.android.internal.R.styleable.ImageView_scaleType, 3 /*CENTER*/)]);
-+		if (a.getBoolean(com.android.internal.R.styleable.ImageView_adjustViewBounds, false))
-+			setAdjustViewBounds(true);
  		a.recycle();
- 	}
- 
 @@ -84,6 +88,7 @@ public class ImageView extends View {
  		} catch (RuntimeException e) {
  			bitmap = null;
