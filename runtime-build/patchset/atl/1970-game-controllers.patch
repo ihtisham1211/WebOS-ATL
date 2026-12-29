@@ -1,4 +1,4 @@
-From ef5626f98d3dd2987a1f966e684387c9567a0e6e Mon Sep 17 00:00:00 2001
+From 7b7308361993ff1cb519fe19b5c9175473fc09ab Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 12:51:09 -0600
 Subject: [PATCH] Game controllers
@@ -23,8 +23,8 @@ that does not let the app open the event nodes behaves as before, with one line 
  src/api-impl/android/view/InputEvent.java     |   2 +-
  src/api-impl/android/view/MotionEvent.java    |  27 +-
  src/api-impl/meson.build                      |   1 +
- src/libandroid/input.c                        |  56 +-
- 14 files changed, 882 insertions(+), 12 deletions(-)
+ src/libandroid/input.c                        |  62 +-
+ 14 files changed, 889 insertions(+), 11 deletions(-)
  create mode 100644 src/api-impl-jni/android_atl_AtlGamepads.c
  create mode 100644 src/api-impl/android/atl/AtlGamepads.java
 
@@ -119,7 +119,7 @@ index 0000000..aece192
 +	return e.id;
 +}
 diff --git a/src/api-impl-jni/app/android_app_Activity.c b/src/api-impl-jni/app/android_app_Activity.c
-index 43ef7db..3d17d25 100644
+index 17179f0..5158cad 100644
 --- a/src/api-impl-jni/app/android_app_Activity.c
 +++ b/src/api-impl-jni/app/android_app_Activity.c
 @@ -1088,6 +1088,136 @@ static gboolean activity_key(GtkEventControllerKey *c, guint keyval, guint keyco
@@ -259,7 +259,7 @@ index 43ef7db..3d17d25 100644
  /* capture-phase handler on the chooser widget
   * itself (see the attach site in nativeFileChooser). */
  static gboolean filechooser_capture_key_pressed(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer d)
-@@ -1338,6 +1468,9 @@ void activity_install_key_controller(GtkWindow *w)
+@@ -1348,6 +1478,9 @@ void activity_install_key_controller(GtkWindow *w)
  	g_signal_connect(scroll, "scroll", G_CALLBACK(window_scroll), NULL);
  	gtk_widget_add_controller(GTK_WIDGET(w), scroll);
  	g_signal_connect(w, "notify::is-active", G_CALLBACK(atl_key_active), NULL);
@@ -270,10 +270,10 @@ index 43ef7db..3d17d25 100644
  	gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_BUBBLE);
  	g_signal_connect(controller, "key-pressed", G_CALLBACK(on_window_key_pressed), NULL);
 diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
-index be9a693..b8d0d4f 100644
+index 6051086..39c2aa2 100644
 --- a/src/api-impl/android/app/Activity.java
 +++ b/src/api-impl/android/app/Activity.java
-@@ -369,6 +369,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -370,6 +370,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onResume() {
  		Slog.i(TAG, "- onResume - yay!");
  		atlScheduleViewDumps();
@@ -281,7 +281,7 @@ index be9a693..b8d0d4f 100644
  
  		paused = false;
  		/* AOSP order, as in onStart: onActivityResumed first, then the fragments (performResume) */
-@@ -1396,7 +1397,14 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -1404,7 +1405,14 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		return false;
  	}
  
@@ -298,10 +298,10 @@ index be9a693..b8d0d4f 100644
  
  	private BackCallbacks atlBack;
 diff --git a/src/api-impl/android/atl/ATLTv.java b/src/api-impl/android/atl/ATLTv.java
-index d7b8634..3195f82 100644
+index 96d81f1..331f32f 100644
 --- a/src/api-impl/android/atl/ATLTv.java
 +++ b/src/api-impl/android/atl/ATLTv.java
-@@ -33,6 +33,8 @@ public final class ATLTv {
+@@ -82,6 +82,8 @@ public final class ATLTv {
  	public static Boolean hasFeature(String name) {
  		if (!TV)
  			return null;
@@ -852,10 +852,10 @@ index 0000000..f77c8c5
 +	private static native boolean nativeMotion(MotionEvent event, float[] axes, int device);
 +}
 diff --git a/src/api-impl/android/atl/DpadFocus.java b/src/api-impl/android/atl/DpadFocus.java
-index 4d68997..ba65117 100644
+index 0a98df2..6737782 100644
 --- a/src/api-impl/android/atl/DpadFocus.java
 +++ b/src/api-impl/android/atl/DpadFocus.java
-@@ -440,6 +440,22 @@ public final class DpadFocus {
+@@ -452,6 +452,22 @@ public final class DpadFocus {
  		return dispatchToFocused(e);
  	}
  
@@ -878,16 +878,16 @@ index 4d68997..ba65117 100644
  	/* native: a key for a focusable WindowManager window (Compose Popup): the D-pad focused view in it first, as
  	 * Dialog.dispatchKeyEvent does, then the window's root view (PopupLayout: BACK dismisses) */
  	public static boolean dispatchInWindow(View root, KeyEvent e) {
-@@ -476,7 +492,7 @@ public final class DpadFocus {
+@@ -489,7 +505,7 @@ public final class DpadFocus {
  		if (DEBUG && e.getAction() == KeyEvent.ACTION_DOWN)
  			Log.i(TAG, "activity key " + e.getKeyCode() + " current " + current);
  		View v = current;
--		if (v == null || !keyable(v) || (v.atlGtkFocused() &&
-+		if (v == null || !keyable(v) || (!direct && v.atlGtkFocused() &&
- 				!(isConfirm(e.getKeyCode()) && gtkButtonClicked(v) && (v.atlHasOnClickListener() || v.isLongClickable()))))
- 			return false; /* a GTK-focused view had the key already through its own controller */
+-		if (v == null || !keyable(v) || keyThroughGtk(v, e.getKeyCode()))
++		if (v == null || !keyable(v) || (!direct && keyThroughGtk(v, e.getKeyCode())))
+ 			return false;
  		try {
-@@ -552,7 +568,7 @@ public final class DpadFocus {
+ 			boolean h;
+@@ -564,7 +580,7 @@ public final class DpadFocus {
  	 * on the press. A second click on the key-up made every OK click such a button twice: a player's play/pause paused
  	 * and played again at once (oktest: 2 clicks per OK). CompoundButton has a widget of its own. */
  	private static boolean gtkButtonClicked(View v) {
@@ -1055,7 +1055,7 @@ index 24c7ee2..1600026 100644
  		case AXIS_X: return getX(pointerIndex);
  		case AXIS_Y: return getY(pointerIndex);
 diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
-index 9104e4f..51c63da 100644
+index 58e1cb5..e74c175 100644
 --- a/src/api-impl/meson.build
 +++ b/src/api-impl/meson.build
 @@ -123,6 +123,7 @@ srcs = [
@@ -1067,20 +1067,20 @@ index 9104e4f..51c63da 100644
  	'android/atl/GskCanvas.java',
  	'android/atl/SkiaCanvas.java',
 diff --git a/src/libandroid/input.c b/src/libandroid/input.c
-index 08b4812..8a2e85a 100644
+index b0eef6e..57c9531 100644
 --- a/src/libandroid/input.c
 +++ b/src/libandroid/input.c
-@@ -80,6 +80,9 @@ struct AInputEvent {
- 	int32_t key_code; /* Android keycode for key events, 0 for motion */
- 	double x;
- 	double y;
+@@ -83,6 +83,9 @@ struct AInputEvent {
+ 	int32_t repeat;    /* key: 0 for the press, then 1, 2, .. while it is held */
+ 	int64_t down_time; /* CLOCK_MONOTONIC in ns */
+ 	int64_t time;
 +	int32_t device_id; /* 0: the remote; a game controller's InputDevice id */
 +	int32_t source; /* 0: by type */
 +	float axes[48]; /* a joystick event's values by AMOTION_EVENT_AXIS_ number */
  };
  
  typedef void AInputQueue;
-@@ -89,7 +92,18 @@ typedef int (*Looper_callbackFunc)(int fd, int events, void *data);
+@@ -92,7 +95,18 @@ typedef int (*Looper_callbackFunc)(int fd, int events, void *data);
  
  float AMotionEvent_getAxisValue(const struct AInputEvent *motion_event, int32_t axis, size_t pointer_index)
  {
@@ -1100,7 +1100,7 @@ index 08b4812..8a2e85a 100644
  }
  
  size_t AMotionEvent_getPointerCount(const struct AInputEvent *motion_event)
-@@ -106,16 +120,18 @@ int32_t AInputEvent_getType(const struct AInputEvent *event)
+@@ -109,16 +123,18 @@ int32_t AInputEvent_getType(const struct AInputEvent *event)
  	return AINPUT_EVENT_TYPE_MOTION;
  }
  
@@ -1121,7 +1121,7 @@ index 08b4812..8a2e85a 100644
  	if (event->type == AINPUT_EVENT_TYPE_KEY)
  		return AINPUT_SOURCE_DPAD;
  	return AINPUT_SOURCE_TOUCHSCREEN;
-@@ -261,6 +277,18 @@ static int32_t atl_input_map_key(guint keyval, guint keycode)
+@@ -264,6 +280,18 @@ static int32_t atl_input_map_key(guint keyval, guint keycode)
  		case 401: return 186; /* KEY_BLUE */
  		case 402: return 166; /* KEY_CHANNELUP */
  		case 403: return 167; /* KEY_CHANNELDOWN */
@@ -1140,17 +1140,8 @@ index 08b4812..8a2e85a 100644
  		default: break;
  		}
  	}
-@@ -300,7 +328,7 @@ static int32_t atl_input_map_key(guint keyval, guint keycode)
- 
- static gboolean on_event(GtkEventControllerLegacy *self, GdkEvent *event, int input_queue_pipe_fd)
- {
--	struct AInputEvent ainput_event;
-+	struct AInputEvent ainput_event = {0};
- 
- 	// TODO: this doesn't work for multitouch
- 	switch (gdk_event_get_event_type(event)) {
-@@ -349,6 +377,24 @@ struct input_queue {
- 	GtkEventController *controller;
+@@ -391,6 +419,33 @@ struct input_queue {
+ 	GtkEventController *keys;
  };
  
 +static int queue_write_fd = -1;
@@ -1158,9 +1149,18 @@ index 08b4812..8a2e85a 100644
 +/* android.atl.AtlGamepads (android_app_Activity.c): a controller's button or sticks for a NativeActivity. FALSE: no app reads the queue */
 +gboolean atl_input_queue_gamepad(int type, int action, int key_code, int device, int source, const float *axes, int count)
 +{
++	static int64_t pressed[512]; /* by key code. ponytail: shared by all controllers, per device if a game needs hold times of two players */
++
 +	if (queue_write_fd < 0)
 +		return FALSE;
-+	struct AInputEvent e = {.type = type, .action = action, .key_code = key_code, .device_id = device, .source = source};
++	struct AInputEvent e = {.type = type, .action = action, .key_code = key_code, .device_id = device, .source = source, .time = atl_input_now_ns()};
++	e.down_time = e.time;
++	if (type == AINPUT_EVENT_TYPE_KEY && key_code >= 0 && key_code < (int)G_N_ELEMENTS(pressed)) {
++		if (action == 0)
++			pressed[key_code] = e.time;
++		else if (pressed[key_code])
++			e.down_time = pressed[key_code];
++	}
 +	for (int i = 0; i < count && i < (int)(sizeof e.axes / sizeof *e.axes); i++)
 +		e.axes[i] = axes[i];
 +	if (count > 1) {
@@ -1174,12 +1174,14 @@ index 08b4812..8a2e85a 100644
  void AInputQueue_attachLooper(struct input_queue *queue, struct ALooper *looper, int ident, Looper_callbackFunc callback, void *data)
  {
  	struct android_poll_source *poll_source = (struct android_poll_source *)data;
-@@ -361,6 +407,8 @@ void AInputQueue_attachLooper(struct input_queue *queue, struct ALooper *looper,
- 		return;
+@@ -404,6 +459,7 @@ void AInputQueue_attachLooper(struct input_queue *queue, struct ALooper *looper,
  	}
  	fcntl(input_queue_pipe[0], F_SETFL, O_NONBLOCK);
-+	fcntl(input_queue_pipe[1], F_SETFL, O_NONBLOCK); /* a game that reads no events (loading) filled the pipe with pointer moves, and the write froze the main thread */
+ 	fcntl(input_queue_pipe[1], F_SETFL, O_NONBLOCK); /* an app that does not read its queue must not stop the main thread */
 +	queue_write_fd = input_queue_pipe[1];
  	ALooper_addFd(looper, input_queue_pipe[0], ident, (1 << 0) /*? ALOOPER_EVENT_INPUT*/, callback, data);
  	g_signal_connect(queue->controller, "event", G_CALLBACK(on_event), GINT_TO_POINTER(input_queue_pipe[1]));
- 	queue->fd = input_queue_pipe[0];
+ 	g_signal_connect(queue->keys, "event", G_CALLBACK(on_key), GINT_TO_POINTER(input_queue_pipe[1]));
+-- 
+2.56.0
+

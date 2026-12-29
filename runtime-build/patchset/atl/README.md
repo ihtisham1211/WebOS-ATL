@@ -40,14 +40,12 @@ use the assembled tree. Patch numbers specify application order.
 | 1350 | The buffers of an EGL surface follow the size of its view, and video behind them stays in its place |
 | 1360 | The window starts with the size of the display, so a dialog that opens before the first frame gets the whole screen |
 | 1370 | An activity and a dialog of the same size draw into buffers of their own; one that leaves the screen passes its buffer on |
-| 1420 | Game controllers (`AtlGamepads`) |
 | 1440 | USB devices, audio devices, sensors and features are reported as they are |
 | 1470 | Network: cable or Wi-Fi, and changes while an app runs |
 | 1480 | Hardware that is not there says so; a 4K display mode where the app's settings allow 4K |
 | 1540 | Standard widgets are focus targets; the focus is kept when its view goes away |
 | 1550 | SeekBar and Spinner with the remote |
 | 1560 | Apps can keep the screen on (`ATL_AWAKE`, answered by the launcher's helper) |
-| 1570 | USB devices on a rooted TV, opened by the launcher's root helper; `PendingIntent.send` with a result |
 | 1580 | 60 fps video in ExoPlayer leaves time for the sound (apps that see an Android before 5) |
 | 1590 | Music players: a crash and a leak in the sound decoders, no silent playback of prepared tracks |
 | 1600 | More free Java heap on TVs with 2 GB or more: fewer collections |
@@ -78,16 +76,25 @@ use the assembled tree. Patch numbers specify application order.
 | 1840 | Bold and slanted text in an app's font that has no such face (fontconfig's synthetic rules; the Skia side is in atlroot.inc) |
 | 1850 | The focus frame is drawn above a dialog |
 | 1860 | Dialogs darken what is behind them as their theme and the app say (always 50 % before) |
+| 1860 | More calls find an app's data directory |
 | 1870 | Audio session ids, `AudioRouting`, `AudioTrack.Builder.setSessionId` |
 | 1880 | Colours between two colours, and values past the end of an animation (overshoot) |
 | 1890 | `AnimatedVectorDrawable`, `<animation-list>`, drawable levels (`LevelListDrawable`, `ClipDrawable`, `RotateDrawable`), path morphing |
+| 1895 | `Window.takeSurface` and `addContentView` |
 | 1900 | Hue, saturation and value of colours; `Canvas.skew`, `drawRGB`, `drawDoubleRoundRect`, `Paint.getFontSpacing`, `Bitmap.sameAs` |
-| 1910 | `postInvalidateDelayed`, `onVisibilityAggregated`, `onWindowVisibilityChanged`, `addContentView`, `setImageURI`, volume steps and muting |
+| 1900 | The release of a held arrow, native key queues, key listeners of plain views |
+| 1905 | A native activity keeps its picture when the app shows a view |
+| 1910 | `postInvalidateDelayed`, `onVisibilityAggregated`, `onWindowVisibilityChanged`, `setImageURI`, volume steps and muting |
+| 1910 | `PopupWindow.update`, popups outside the window, no background without a theme |
+| 1915 | `AudioTrack`: the old stereo constant, channel and format getters |
 | 1920 | `CookieManager` reads and clears the cookies of the TV's web engine, so sign-in pages give the app its session |
+| 1920 | Shared storage under its fixed names (`/sdcard`, `/storage/emulated/0`, ...) |
 | 1930 | With the TV's web engine, an app's own user agent reaches its pages, and a page's `alert`, `confirm` and `prompt` reach the app |
 | 1940 | With the TV's web engine, the app's own pages find its objects (`addJavascriptInterface`) from their first script on |
 | 1950 | A `Spinner` can have a background: apps with AppCompat's closed at the start |
 | 1960 | A job that waits for a change of content (a new photo) waits, instead of running again and again |
+| 1970 | Game controllers: buttons, sticks, triggers, rumble and focus moves, also in native activities (`tests/padtest`) |
+| 1980 | USB devices and protected input nodes through the helper on a rooted TV (`tests/hwtest`); without root nothing changes |
 
 ## Read or compare the source
 
