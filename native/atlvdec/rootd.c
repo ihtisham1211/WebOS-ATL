@@ -8,22 +8,30 @@
  *     devices that are no hubs, drives, keyboards or network and Bluetooth adapters; only to the app's own user.
  *   - Speed: the launcher and all it starts run at nice -5, and the CPU's and GPU's governor is "performance"; it is put back.
  *   - Screen: while the TV shows its screen saver or its picture is off (music), <socket>.dark exists: the app draws slowly.
+ *   - Sign-in: Google takes no sign-in in an app's WebView, only in a browser. "browser <https URL>" opens the TV's own
+ *     browser on an empty profile in memory, which only this browser sees, and passes its cookies to the app that asked.
  * Nothing stays: it ends with the app, installs nothing and changes no file of the system. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
+#include <grp.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <linux/input.h>
 
@@ -35,8 +43,13 @@
 #ifndef ROOTD_CPU
 #define ROOTD_CPU "{/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor,/sys/class/devfreq/*{mali,gpu}*/governor}"
 #endif
+#ifndef ROOTD_BROWSER
+#define ROOTD_BROWSER "{/mnt/otncabi,}/usr/palm/applications/com.webos.app.browser/chrome"
+#define ROOTD_PROFILE "/mnt/lg/cache/webbrowser" /* the browser knows no other place */
+#endif
 
 static int usb_on;
+static pid_t app;
 static volatile sig_atomic_t stop;
 static void on_stop(int s) { (void)s; stop = 1; }
 
@@ -104,21 +117,9 @@ static int open_device(const char *path)
 	return fd;
 }
 
-/* one request: a path (one packet); the reply is an int32, 0 with the descriptor or -errno */
-static void serve(int c, uid_t uid)
+/* 0 with the descriptor or -errno; false: nobody listens */
+static int reply(int c, int rc, int fd)
 {
-	struct ucred cr;
-	socklen_t l = sizeof(cr);
-	struct timeval tv = {1, 0};
-	char path[64];
-	setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-	if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &l) || cr.uid != uid)
-		return;
-	ssize_t n = recv(c, path, sizeof(path) - 1, 0);
-	if (n <= 0)
-		return;
-	path[n] = 0;
-	int fd = open_device(path), rc = fd < 0 ? fd : 0;
 	struct iovec io = {&rc, sizeof(rc)};
 	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } u;
 	memset(&u, 0, sizeof(u));
@@ -129,7 +130,225 @@ static void serve(int c, uid_t uid)
 		h->cmsg_level = SOL_SOCKET, h->cmsg_type = SCM_RIGHTS, h->cmsg_len = CMSG_LEN(sizeof(int));
 		memcpy(CMSG_DATA(h), &fd, sizeof(int));
 	}
-	sendmsg(c, &m, MSG_NOSIGNAL);
+	return sendmsg(c, &m, MSG_NOSIGNAL) > 0;
+}
+
+/* luna-send's output; it ends when *in closes */
+static int luna(int once, const char *uri, const char *msg, int *to)
+{
+	int in[2], out[2];
+	if (pipe2(in, O_CLOEXEC))
+		return -1;
+	if (pipe2(out, O_CLOEXEC)) {
+		close(in[0]), close(in[1]);
+		return -1;
+	}
+	pid_t p = fork();
+	if (p == 0) {
+		dup2(in[0], 0), dup2(out[1], 1);
+		if (once)
+			execlp("luna-send", "luna-send", "-n", "1", uri, msg, (char *)NULL);
+		else
+			execlp("luna-send", "luna-send", "-i", uri, msg, (char *)NULL);
+		_exit(127);
+	}
+	close(in[0]), close(out[1]);
+	if (p > 0) {
+		*to = in[1];
+		return out[0];
+	}
+	close(in[1]), close(out[0]);
+	return -1;
+}
+
+/* one call, its answer waited for (3 s at most) */
+static void luna_call(const char *uri, const char *msg)
+{
+	int in, out = luna(1, uri, msg, &in);
+	struct pollfd p = {out, POLLIN, 0};
+	if (out < 0)
+		return;
+	poll(&p, 1, 3000);
+	close(in), close(out);
+}
+
+/* whether the TV's browser runs: it takes no second one */
+static int browser_runs(void)
+{
+	static const char end[] = "/com.webos.app.browser/chrome";
+	char exe[256];
+	glob_t g;
+	int found = 0;
+	if (glob("/proc/[0-9]*/exe", 0, NULL, &g))
+		return 0;
+	for (size_t i = 0; i < g.gl_pathc && !found; i++) {
+		ssize_t n = readlink(g.gl_pathv[i], exe, sizeof(exe) - 1);
+		found = n >= (ssize_t)sizeof(end) - 1 && !memcmp(exe + n - (sizeof(end) - 1), end, sizeof(end) - 1);
+	}
+	globfree(&g);
+	return found;
+}
+
+/* the profile's cookie files that have changed, whole (no write is going on), as copies in memory */
+static int send_cookies(int c)
+{
+	static struct timespec seen[8];
+	glob_t g;
+	int ok = 1;
+	if (glob(ROOTD_PROFILE "/chrome/{Default,Storage/ext/*/def}/{,Network/}Cookies", GLOB_BRACE, NULL, &g))
+		return 1;
+	for (size_t i = 0; i < g.gl_pathc && i < 8 && ok; i++) {
+		char journal[512], b[16384];
+		struct stat st, j, after;
+		snprintf(journal, sizeof(journal), "%s-journal", g.gl_pathv[i]);
+		int f = open(g.gl_pathv[i], O_RDONLY | O_CLOEXEC | O_NOFOLLOW), m = -1;
+		if (f >= 0 && !fstat(f, &st) && S_ISREG(st.st_mode) && memcmp(&st.st_mtim, &seen[i], sizeof(st.st_mtim)) &&
+		    (stat(journal, &j) || !j.st_size) && (m = (int)syscall(SYS_memfd_create, "cookies", 1u /* MFD_CLOEXEC */)) >= 0) {
+			ssize_t n;
+			while ((n = read(f, b, sizeof(b))) > 0 && write(m, b, (size_t)n) == n)
+				;
+			if (!n && !fstat(f, &after) && !memcmp(&after.st_mtim, &st.st_mtim, sizeof(st.st_mtim)) && (stat(journal, &j) || !j.st_size)) {
+				seen[i] = st.st_mtim;
+				ok = reply(c, 0, m);
+			}
+		}
+		if (m >= 0)
+			close(m);
+		if (f >= 0)
+			close(f);
+	}
+	globfree(&g);
+	return ok;
+}
+
+/* The TV's browser at url, until it is closed or the app hangs up; in a process of its own. The profile is a file system in
+ * memory over the real one's folder, seen by this process and the browser only, and gone with them. */
+static int browse(int c, const char *url)
+{
+	char arg[4600], dir[256];
+	struct stat real, st;
+	glob_t g;
+	int n;
+	for (const char *p = url; *p; p++)
+		if (*p <= ' ' || *p > '~' || *p == '"' || *p == '\\')
+			return -EINVAL;
+	if (strncmp(url, "https://", 8))
+		return -EINVAL;
+	if (glob(ROOTD_BROWSER, GLOB_BRACE, NULL, &g) || strlen(g.gl_pathv[0]) >= sizeof(dir))
+		return -ENOENT;
+	const char *exe = g.gl_pathv[0];
+	strcpy(dir, exe);
+	*strrchr(dir, '/') = 0;
+	if (stat(ROOTD_PROFILE "/chrome", &real) || !real.st_uid)
+		return -ENOENT;
+	if (browser_runs()) {
+		luna_call("luna://com.webos.applicationManager/closeByAppId", "{\"id\":\"com.webos.app.browser\"}");
+		for (n = 0; n < 50 && browser_runs(); n++)
+			usleep(100000);
+		if (n == 50)
+			return -EBUSY;
+	}
+	if (unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) ||
+	    mount("atl", ROOTD_PROFILE, "tmpfs", MS_NOSUID | MS_NODEV, "size=96m,mode=0700"))
+		return -errno;
+	umask(077);
+	if (stat(ROOTD_PROFILE, &st) || st.st_dev == real.st_dev || chown(ROOTD_PROFILE, real.st_uid, real.st_gid) ||
+	    mkdir(ROOTD_PROFILE "/chrome", 0700) || chown(ROOTD_PROFILE "/chrome", real.st_uid, real.st_gid))
+		return -EIO; /* never the user's own */
+	snprintf(arg, sizeof(arg), "{\"event\":\"launch\",\"reason\":\"undefined\",\"appId\":\"com.webos.app.browser\",\"parameters\":{\"target\":\"%s\"},"
+	         "\"interfaceVersion\":2,\"interfaceMethod\":\"registerApp\",\"@system_native_app\":true}", url);
+	signal(SIGCHLD, SIG_DFL);
+	pid_t parent = getpid(), b = fork();
+	if (b < 0)
+		return -errno;
+	if (b == 0) {
+		static const char *const names[] = {"compositor", "video", "jailer", "wayland"};
+		gid_t gr[5] = {real.st_uid};
+		int k = 1;
+		for (n = 0; n < 4; n++) {
+			struct group *e = getgrnam(names[n]);
+			if (e)
+				gr[k++] = e->gr_gid;
+		}
+		char lib[1024];
+		snprintf(lib, sizeof(lib), "/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib:/usr/lib:%s/lib", dir);
+		if (setgroups((size_t)k, gr) || setgid(real.st_uid) || setuid(real.st_uid) || chdir(dir))
+			_exit(127);
+		prctl(PR_SET_PDEATHSIG, SIGTERM);
+		if (getppid() != parent)
+			_exit(127);
+		int null = open("/dev/null", O_RDWR);
+		dup2(null, 0), dup2(null, 1), dup2(null, 2); /* it writes the addresses it opens */
+		clearenv();
+		setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1), setenv("HOME", ROOTD_PROFILE, 1), setenv("LD_LIBRARY_PATH", lib, 1);
+		setenv("XDG_RUNTIME_DIR", "/tmp/xdg", 1), setenv("XDG_DIR", "/tmp/xdg", 1), setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+		execl(exe, exe, arg, (char *)NULL);
+		_exit(127);
+	}
+	struct pollfd p = {c, POLLIN, 0};
+	while (!stop && !waitpid(b, NULL, WNOHANG) && !poll(&p, 1, 500)) /* anything from the app: it has what it needs, or is gone */
+		send_cookies(c);
+	recv(c, arg, sizeof(arg), MSG_DONTWAIT); /* closed with something unread, the last answers would not arrive */
+	kill(b, SIGTERM); /* it stores its cookies then */
+	for (n = 0; n < 50 && !waitpid(b, NULL, WNOHANG); n++)
+		usleep(100000);
+	if (n == 50)
+		kill(b, SIGKILL), waitpid(b, NULL, 0);
+	send_cookies(c);
+	return 0;
+}
+
+/* this app to the front again: the folder it is installed in has its id */
+static void app_front(void)
+{
+	char exe[256], msg[320], *id;
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	for (int i = 0; n > 0 && i < 2; i++) { /* ID/bin/run */
+		exe[n] = 0;
+		if (!(id = strrchr(exe, '/')))
+			return;
+		n = id - exe;
+	}
+	if (n <= 0)
+		return;
+	exe[n] = 0;
+	if (!(id = strrchr(exe, '/')))
+		return;
+	snprintf(msg, sizeof(msg), "{\"id\":\"%s\"}", id + 1);
+	luna_call("luna://com.webos.applicationManager/launch", msg);
+}
+
+/* one request: a path (one packet); the reply is an int32, 0 with the descriptor or -errno */
+static void serve(int c, uid_t uid)
+{
+	struct ucred cr;
+	socklen_t l = sizeof(cr);
+	struct timeval tv = {1, 0};
+	static char path[4200];
+	static pid_t browser;
+	setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &l) || cr.uid != uid)
+		return;
+	ssize_t n = recv(c, path, sizeof(path) - 1, 0);
+	if (n <= 0)
+		return;
+	path[n] = 0;
+	if (!strncmp(path, "browser ", 8)) {
+		if (browser > 0 && !kill(browser, 0))
+			reply(c, -EBUSY, -1);
+		else if (!(browser = fork())) {
+			int rc = browse(c, path + 8);
+			if (rc)
+				reply(c, rc, -1);
+			close(c);
+			if (!rc && !kill(app, 0))
+				app_front();
+			_exit(0);
+		}
+		return;
+	}
+	int fd = open_device(path), rc = fd < 0 ? fd : 0;
+	reply(c, rc, fd);
 	if (fd >= 0)
 		close(fd);
 }
@@ -176,24 +395,8 @@ static void cpu_fast(void)
 /* the TV's screen state, line by line, from a luna-send that ends with this process (its stdin closes) */
 static int power_open(void)
 {
-	int in[2], out[2];
-	if (pipe2(in, O_CLOEXEC))
-		return -1;
-	if (pipe2(out, O_CLOEXEC)) {
-		close(in[0]), close(in[1]);
-		return -1;
-	}
-	pid_t p = fork();
-	if (p == 0) {
-		dup2(in[0], 0), dup2(out[1], 1);
-		execlp("luna-send", "luna-send", "-i", "luna://com.webos.service.tvpower/power/getPowerState", "{\"subscribe\":true}", (char *)NULL);
-		_exit(127);
-	}
-	close(in[0]), close(out[1]); /* in[1] stays open */
-	if (p > 0)
-		return out[0];
-	close(in[1]), close(out[0]);
-	return -1;
+	int in; /* stays open */
+	return luna(0, "luna://com.webos.service.tvpower/power/getPowerState", "{\"subscribe\":true}", &in);
 }
 
 /* false: luna-send has ended */
@@ -229,6 +432,7 @@ int rootd_main(int argc, char **argv)
 		return 2; /* no root: Homebrew Channel is there, but not elevated */
 	uid_t uid = (uid_t)strtoul(argv[3], NULL, 10);
 	pid_t pid = (pid_t)atoi(argv[4]);
+	app = pid;
 	usb_on = !strcmp(argv[5], "1");
 	char proc[32], dark[sizeof(a.sun_path) + 8];
 	struct stat st;

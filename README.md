@@ -201,6 +201,8 @@ Each app's card on the manager page has these settings. They apply the next time
 - No boot start and no closing of LG's preloaded apps to free memory (both need root).
 - On a rooted TV with Homebrew Channel, a helper runs as root while an app is open (`native/atlvdec/rootd.c`): it opens
   game controllers and, if allowed, USB devices, and raises the speed. It installs nothing and ends with the app.
+- Google refuses its sign-in inside apps. On a rooted TV the same helper opens the TV's own browser for it, on an empty
+  profile in memory, and passes the session to the app; without root such a sign-in is not possible.
 - An app that goes Home is closed after 3 seconds, because nothing tells it to pause.
 
 ## Roadmap

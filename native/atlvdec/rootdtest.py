@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test of rootd.c, as root on any Linux machine: who gets which descriptor, the CPU governor, and its end with the app.
 Files stand in for the devices (/dev/bus/usb/250, /dev/input/event25x: made and removed here)."""
-import array, ctypes, os, signal, socket, struct, subprocess, sys, tempfile, time
+import array, ctypes, os, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UID = 12345
@@ -40,8 +40,59 @@ def usb(cls, *interfaces):  # an interface: its class, or (class, subclass, prot
     return bytes([18, 1, 0, 2, cls, 0, 0, 64, 1, 2, 3, 4, 0, 0, 0, 0, 0, 1, 9, 2, 32, 0, 1, 1, 0, 128, 50]) + b"".join(bytes([9, 4, i, 0, 0, *c, 0]) for i, c in enumerate(interfaces))
 
 
+def browse(sock, url, end):
+    """the app's side of a sign-in: [reply or cookie file's content, ...] until the browser has ended"""
+    r, w = os.pipe()
+    if os.fork() == 0:
+        sys.excepthook = lambda *e: (print(*e, flush=True), os._exit(1))
+        os.setgid(UID), os.setuid(UID)
+        out = []
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        s.settimeout(15), s.connect(sock), s.send(b"browser " + url.encode())
+        while True:
+            m, anc, _, _ = s.recvmsg(4, socket.CMSG_SPACE(4))
+            if not m:
+                break
+            out.append(str(struct.unpack("i", m)[0]))
+            for _, _, x in anc:
+                out[-1] = os.pread(array.array("i", x)[0], 99, 0).decode()
+                if end and len(out) == 1:
+                    s.send(b"end")
+        os.write(w, repr(out).encode())
+        os._exit(0)
+    os.wait(), os.close(w)
+    return eval(os.read(r, 9999).decode() or "['died']")
+
+
+# the browser: says who it is and what it finds in its profile, stores a cookie, another one as it is closed
+BROWSER = r"""
+#include <dirent.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static volatile int stop;
+static void on(int s) { stop = s; }
+static void put(const char *s) { FILE *f = fopen(P "/chrome/Default/Cookies", "w"); fputs(s, f); fclose(f); }
+int main(int c, char **v) {
+	unlink(OUT ".close"); FILE *f = fopen(OUT, "w"); int n = -2; DIR *d = opendir(P "/chrome");
+	while (d && readdir(d)) n++;
+	fprintf(f, "%d %d %d %s", getuid(), getgid(), n, c > 1 ? v[1] : ""); fclose(f);
+	signal(SIGTERM, on); mkdir(P "/chrome/Default", 0700); put("first");
+	for (int i = 0; i < 100 && !stop && access(OUT ".close", F_OK); i++) usleep(100000);
+	put("last"); return 0; }
+"""
+
 with tempfile.TemporaryDirectory() as d:
     os.chmod(d, 0o755)
+    B, P = d + "/com.webos.app.browser", d + "/profile"
+    os.makedirs(P + "/chrome/Default"), os.mkdir(B), os.mkdir(d + "/out")
+    open(P + "/chrome/Default/Cookies", "w").write("the user's own")
+    for x in (P, P + "/chrome", P + "/chrome/Default", P + "/chrome/Default/Cookies", d + "/out"):
+        os.chown(x, 5342, 5342)
+    subprocess.run(["gcc", "-xc", "-", "-o", B + "/chrome", '-DP="%s"' % P, '-DOUT="%s/out/b"' % d], input=BROWSER.encode(), check=True)
     exe, gov = d + "/rootd", d + "/gov"
     open(d + "/main.c", "w").write('#include "%s/rootd.h"\n#include <stdarg.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\n'
         '/* EVIOCGBIT(EV_KEY): event250 has BTN_GAMEPAD, event251 the letter A, event252 every key (LG remote) */\n'
@@ -49,10 +100,10 @@ with tempfile.TemporaryDirectory() as d:
         'char l[40], p[99] = ""; snprintf(l, 40, "/proc/self/fd/%%d", fd); if (readlink(l, p, 98) < 0) return -1;\n'
         'if (strstr(p, "event252")) memset(k, 255, 0x2ff / 8); else if (strstr(p, "event250")) k[0x130 / 8] = 1; else k[30 / 8] = 64; return 0; }\n'
         'int main(int c, char **v) { return rootd_main(c, v); }\n' % HERE)
-    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-U_TIME_BITS", "-U_FILE_OFFSET_BITS", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
+    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-U_TIME_BITS", "-U_FILE_OFFSET_BITS", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, '-DROOTD_BROWSER="%s/chrome"' % B, '-DROOTD_PROFILE="%s"' % P, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
     # the TV's screen state: luna-send prints what is written into the pipe, and ends with its stdin
     os.mkfifo(d + "/power")
-    open(d + "/luna-send", "w").write('#!/bin/sh\necho $$ > %s/luna.pid\ncat <> %s/power &\ncat > /dev/null\nkill $!\necho end >> %s/luna.end\n' % (d, d, d))
+    open(d + "/luna-send", "w").write('#!/bin/sh\necho "$@" >> %s/luna.args\ncase "$1" in -n) case "$*" in *closeBy*) touch %s/out/b.close;; esac; echo; exit;; esac\ncat <> %s/power &\ncat > /dev/null\nkill $!\necho end >> %s/luna.end\n' % (d, d, d, d))
     os.chmod(d + "/luna-send", 0o755)
     os.environ["PATH"] = d + ":" + os.environ["PATH"]
     open(gov, "w").write("ondemand")  # a file is not cut by a shorter write as sysfs is: compared by its start
@@ -102,6 +153,23 @@ with tempfile.TemporaryDirectory() as d:
             check("path %.45s: refused" % path, ask(sock, path) == "-13", ask(sock, path))
         check("another user: no answer", ask(sock, bus + "/001", UID + 1) in ("no reply", "[Errno 104] Connection reset by peer", "[Errno 32] Broken pipe"), ask(sock, bus + "/001", UID + 1))
         check("still there", ask(sock, bus + "/001") == "0 fd 1201")
+        url = "https://accounts.google.com/ServiceLogin?continue=x"
+        got = browse(sock, url, True)
+        check("sign-in: the cookies, and the last ones after the app's end", got == ["first", "last"], got)
+        b = open(d + "/out/b").read()
+        check("the browser: its own user, an empty profile, the address", b.startswith("5342 5342 0 {") and '"target":"%s"' % url in b, b)
+        check("the user's own profile is as before", open(P + "/chrome/Default/Cookies").read() == "the user's own" and os.listdir(P) == ["chrome"])
+        time.sleep(.5)
+        check("the app comes back", "applicationManager/launch" in open(d + "/luna.args").read(), open(d + "/luna.args").read())
+        check("nothing is mounted", P not in open("/proc/mounts").read())
+        for u in ("http://a/", "file:///etc/shadow", 'https://a/","x":"', "https://a/\\", "https://a/ b", "https://a/\n"):
+            check("address %r: refused" % u, browse(sock, u, False) == ["-22"], browse(sock, u, False))
+        mine = subprocess.Popen([B + "/chrome"], user=5342)  # the user's own runs: closed as the user closes it
+        time.sleep(.5)
+        threading.Thread(target=mine.wait).start()
+        got = browse(sock, url, True)
+        check("the user's own browser is closed first, in the normal way", mine.returncode == 0 and got == ["first", "last"], (mine.returncode, got))
+        check("still there after a sign-in", ask(sock, bus + "/001") == "0 fd 1201")
         app2 = subprocess.Popen(["sleep", "60"], preexec_fn=lambda: os.setuid(UID))
         time.sleep(.2)
         p2 = subprocess.Popen([exe, "--rootd", sock, str(UID), str(app2.pid), "1"])  # opened again before the first has ended

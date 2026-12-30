@@ -16,6 +16,8 @@ import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** session: what an app needs to stay signed in, checked over two starts with the same data (run.sh). The first start
  * stores, the second must find it again. "SE RESULT <case> PASS|FAIL ..." per case, "SE DONE" at the end:
@@ -25,6 +27,8 @@ import java.io.FileInputStream;
  *   prefs    a settings file is whole at every moment while it is written (what a power cut would leave)
  *   cookie   CookieManager.setCookie: getCookie has it, as a browser would match, replace and expire it
  *   engine   those cookies reach the TV's engine before the app's page does, unseen by the app, once per start
+ *   signin   Google's page asks for the account: the TV's browser takes the sign-in (fakerootd.py) and the page loads again
+ *            in an engine with that browser's cookies; the browser is opened once
  *   origin   run.sh: a page of the app's own origin has the same address at both starts, or its localStorage is lost */
 public class MainActivity extends Activity {
 	static void result(String name, boolean ok, String s) {
@@ -35,6 +39,9 @@ public class MainActivity extends Activity {
 	boolean second;
 	SharedPreferences own;
 	String seen = "";
+	static final String SIGNIN = "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fshop.a.b%2F%3Fa%3D1&service=s";
+	int signins;
+	final CountDownLatch done = new CountDownLatch(1);
 
 	@Override
 	protected void onCreate(Bundle b) {
@@ -50,8 +57,14 @@ public class MainActivity extends Activity {
 					v.loadUrl("https://shop.a.b/two");
 				else if (u.equals("https://shop.a.b/two"))
 					v.loadUrl("https://localhost/index.html");
-				else
+				else if (!u.equals(SIGNIN)) {
 					result("engine", seen.equals("https://shop.a.b/in https://shop.a.b/two https://localhost/index.html "), seen);
+					v.loadUrl(SIGNIN);
+				} else if (signins++ == 1) {
+					String c = CookieManager.getInstance().getCookie("https://accounts.google.com/");
+					result("signin", v.getProgress() > 0 && "NID=new; SID=new; LAST=new".equals(c), c);
+					done.countDown();
+				}
 			}
 			@Override
 			public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -68,6 +81,10 @@ public class MainActivity extends Activity {
 				new Thread() {
 					public void run() {
 						prefs();
+						try {
+							done.await(40, TimeUnit.SECONDS);
+						} catch (InterruptedException e) {
+						}
 						System.out.println("SE DONE");
 					}
 				}.start();

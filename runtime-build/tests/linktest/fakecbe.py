@@ -29,7 +29,8 @@ COOKIES = [('127.0.0.1', 'sid', '', SID, '/', 0, 9999, ''), ('127.0.0.1', 'old',
            ('127.0.0.1', 'tls', 'no', b'', '/', 1, 9999, ''), ('127.0.0.1', 'framed', 'no', b'', '/', 0, 9999, 'https://a.b'),
            ('.0.0.1', 'parent', 'yes', b'', '/', 0, 9999, ''), ('.example.com', 'foreign', 'no', b'', '/', 0, 9999, ''),
            ('27.0.0.1', 'tail', 'no', b'', '/', 0, 9999, '')]
-state = {'cookies': [], 'stored': [], 'stuck': None}
+state = {'cookies': [], 'stuck': None}
+state['stored'] = state['cookies']  # what is in the file stays until there is something new
 writing = threading.Lock()
 def store():
     with writing: write()
@@ -42,7 +43,8 @@ def write():
         shutil.copyfile(os.environ['FAKE_COOKIES'], p); return
     db = sqlite3.connect(p, timeout=0, check_same_thread=False); db.execute('PRAGMA journal_mode=TRUNCATE')
     db.execute('CREATE TABLE IF NOT EXISTS cookies(creation_utc INTEGER, host_key TEXT, top_frame_site_key TEXT, name TEXT,'
-               ' value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, ' + os.environ.get('FAKE_SECURE', 'is_secure') + ' INTEGER)')
+               ' value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, ' + os.environ.get('FAKE_SECURE', 'is_secure') + ' INTEGER,'
+               ' UNIQUE(host_key, top_frame_site_key, name, path))')
     db.execute('DELETE FROM cookies')
     now = int((time.time() + 11644473600) * 1e6)
     for n, (h, k, v, e, pa, s, ttl, site) in enumerate(state['cookies']):
@@ -79,6 +81,7 @@ for line in f:
         if arg == 'clear':
             with writing: state['cookies'] = []
         threading.Timer(0.05, store).start()  # the engine writes on another thread, a little later
+    if cmd == 'quit': store(); os._exit(0)
     if cmd == 'ua': ua = arg
     if cmd == 'ret':
         i, _, v = arg.partition(' '); rets[int(i)] = v
@@ -89,6 +92,7 @@ for line in f:
     if cmd != 'load':
         continue
     if arg.endswith('/cookies'): state['cookies'] = COOKIES
+    if '/signin/identifier' in arg and not os.path.exists(data + '/user-data/Cookies'): state['cookies'] = [('.google.com', 'NID', 'n', b'', '/', 1, 9999, '')]
     if arg.endswith('/churn'): threading.Thread(target=churn, daemon=True).start()
     emit('started')
     if arg.startswith('file://'):  # case 7: is the app's object there before the page's first script, after the doctype?

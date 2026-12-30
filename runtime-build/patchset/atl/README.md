@@ -103,6 +103,7 @@ use the assembled tree. Patch numbers specify application order.
 | 2020 | With the TV's web engine, an app's own pages keep their address, and with it their `localStorage` |
 | 2030 | With the TV's web engine, `CookieManager.setCookie` works, and the app's cookies without an expiry date stay |
 | 2040 | With the TV's web engine, an app's scripts also run on pages that refuse `eval()` (Trusted Types, Content-Security-Policy) |
+| 2050 | Rooted TV: Google's sign-in in the TV's own browser, its cookies in the app's web engine |
 
 ## Read or compare the source
 

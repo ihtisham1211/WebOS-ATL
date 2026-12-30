@@ -1,0 +1,315 @@
+From ec8b5d5ba969800ca01f654b17cec8a9900f85e5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 14:32:25 -0600
+Subject: [PATCH] android.webkit: Google's sign-in in the TV's own browser on a
+ rooted TV
+
+Google takes no sign-in in an app's WebView ("This browser or app may not be secure") and asks for a browser. When its page
+asks for the account, the launcher's root helper ($ATL_ROOTD, native/atlvdec/rootd.c) opens the TV's own browser on an empty
+profile. Once there is a session, the web engine starts again with that profile's cookies and loads the app's page. Without
+the helper, or when the browser is closed without a sign-in, the page stays as it was.
+---
+ src/api-impl-jni/android_hardware_usb.c     | 92 ++++++++++++++++----
+ src/api-impl/android/webkit/CbeCookies.java | 29 ++++++-
+ src/api-impl/android/webkit/CbeEngine.java  | 94 ++++++++++++++++++++-
+ 3 files changed, 197 insertions(+), 18 deletions(-)
+
+diff --git a/src/api-impl-jni/android_hardware_usb.c b/src/api-impl-jni/android_hardware_usb.c
+index a8b840b..595ed73 100644
+--- a/src/api-impl-jni/android_hardware_usb.c
++++ b/src/api-impl-jni/android_hardware_usb.c
+@@ -1,8 +1,10 @@
+ #define _GNU_SOURCE
+ #include <errno.h>
+ #include <fcntl.h>
++#include <limits.h>
+ #include <poll.h>
+ #include <stdint.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
+@@ -17,31 +19,89 @@
+ #include "device_open.h"
+ #include "util.h"
+ 
+-int atl_device_open(const char *path)
++/* a request to the launcher's root helper: its socket, -1 without one */
++static int root_ask(const char *what)
+ {
+-	int fd = open(path, O_RDWR | O_CLOEXEC), err = errno;
+ 	const char *root = getenv("ATL_ROOTD");
+ 	struct sockaddr_un a = {.sun_family = AF_UNIX};
+-	if (fd >= 0)
+-		return fd;
+ 	if (!root || !*root || strlen(root) >= sizeof(a.sun_path))
+-		return -err;
++		return -1;
+ 	strcpy(a.sun_path, root);
+-	int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0), rc = -err;
+-	struct timeval tv = {2, 0};
+-	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++	int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
++	if (s >= 0 && (connect(s, (struct sockaddr *)&a, sizeof(a)) || send(s, what, strlen(what), MSG_NOSIGNAL) <= 0)) {
++		close(s);
++		return -1;
++	}
++	return s;
++}
++
++/* its answer: a descriptor, -errno, or none for "it has ended" */
++static int root_answer(int s, int none)
++{
++	int rc = none, fd = -1;
+ 	struct iovec io = {&rc, sizeof(rc)};
+ 	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } u;
+ 	struct msghdr m = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = u.b, .msg_controllen = sizeof(u.b)};
+-	if (s >= 0 && !connect(s, (struct sockaddr *)&a, sizeof(a)) && send(s, path, strlen(path), MSG_NOSIGNAL) > 0 &&
+-	    recvmsg(s, &m, MSG_CMSG_CLOEXEC) == sizeof(rc)) {
+-		struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+-		if (h && h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS)
+-			memcpy(&fd, CMSG_DATA(h), sizeof(fd));
+-	}
+-	if (s >= 0)
++	if (recvmsg(s, &m, MSG_CMSG_CLOEXEC) != sizeof(rc))
++		return none;
++	struct cmsghdr *h = CMSG_FIRSTHDR(&m);
++	if (h && h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS)
++		memcpy(&fd, CMSG_DATA(h), sizeof(fd));
++	return fd >= 0 ? fd : rc < 0 ? rc : none;
++}
++
++int atl_device_open(const char *path)
++{
++	int fd = open(path, O_RDWR | O_CLOEXEC), err = errno;
++	if (fd >= 0)
++		return fd;
++	int s = root_ask(path);
++	if (s < 0)
++		return -err;
++	struct timeval tv = {2, 0};
++	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++	fd = root_answer(s, -err);
++	close(s);
++	return fd;
++}
++
++/* android.webkit.CbeEngine: the TV's own browser for a sign-in, its cookie files as they change. nativeBrowser: the
++ * connection, -1 without a root helper. nativeBrowserCookies waits for the next one and stores it in file: 1; 0 when the
++ * browser has ended, -errno if it did not start. nativeBrowserEnd: that is all, close it (the last cookies still come). */
++JNIEXPORT jint JNICALL Java_android_webkit_CbeEngine_nativeBrowser(JNIEnv *env, jclass this, jstring url_jstr)
++{
++	const char *url = (*env)->GetStringUTFChars(env, url_jstr, NULL);
++	char what[4200];
++	int n = snprintf(what, sizeof(what), "browser %s", url);
++	(*env)->ReleaseStringUTFChars(env, url_jstr, url);
++	return n < (int)sizeof(what) - 1 ? root_ask(what) : -1;
++}
++
++JNIEXPORT jint JNICALL Java_android_webkit_CbeEngine_nativeBrowserCookies(JNIEnv *env, jclass this, jint s, jstring file_jstr)
++{
++	int in = root_answer(s, INT_MIN);
++	if (in < 0)
++		return in == INT_MIN ? 0 : in;
++	const char *file = (*env)->GetStringUTFChars(env, file_jstr, NULL);
++	int out = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
++	(*env)->ReleaseStringUTFChars(env, file_jstr, file);
++	char b[16384];
++	off_t at = 0;
++	ssize_t n = -1;
++	while (out >= 0 && (n = pread(in, b, sizeof(b), at)) > 0 && write(out, b, n) == n)
++		at += n;
++	close(in);
++	if (out >= 0)
++		close(out);
++	return n ? -EIO : 1;
++}
++
++JNIEXPORT void JNICALL Java_android_webkit_CbeEngine_nativeBrowserEnd(JNIEnv *env, jclass this, jint s, jboolean close_it)
++{
++	if (close_it)
+ 		close(s);
+-	return fd >= 0 ? fd : rc < 0 ? rc : -err;
++	else
++		send(s, "end", 3, MSG_NOSIGNAL);
+ }
+ 
+ /* android.hardware.usb.UsbDeviceConnection: usbfs */
+diff --git a/src/api-impl/android/webkit/CbeCookies.java b/src/api-impl/android/webkit/CbeCookies.java
+index 8b4b010..c2111c7 100644
+--- a/src/api-impl/android/webkit/CbeCookies.java
++++ b/src/api-impl/android/webkit/CbeCookies.java
+@@ -245,14 +245,41 @@ final class CbeCookies {
+ 		return out;
+ 	}
+ 
++	/* the cookies of another profile of the same engine, in place of its own of the same name; only while it does not run */
++	static synchronized boolean add(String data, File from) {
++		File db = file(data);
++		SQLiteDatabase d = null;
++		try {
++			if (db == null)
++				throw new IllegalStateException("the engine has no file yet");
++			d = SQLiteDatabase.openDatabase(db.getPath(), null, SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS,
++			                                new DatabaseErrorHandler() {
++				                                public void onCorruption(SQLiteDatabase x) {}
++			                                });
++			d.execSQL("ATTACH DATABASE ? AS b", new Object[] {from.getPath()});
++			d.execSQL("INSERT OR REPLACE INTO main.cookies SELECT * FROM b.cookies");
++			return true;
++		} catch (RuntimeException e) {
++			System.err.println(TAG + "cookies not added: " + e);
++			return false;
++		} finally {
++			if (d != null)
++				d.close();
++		}
++	}
++
+ 	/* the number of stored cookies, -1 if the file could not be read */
+ 	static int count(File db) {
++		return count(db, "1");
++	}
++
++	static int count(File db, String where) {
+ 		if (db == null)
+ 			return 0;
+ 		try {
+ 			SQLiteDatabase d = open(db);
+ 			try {
+-				Cursor c = d.rawQuery("SELECT count(*) FROM cookies", null);
++				Cursor c = d.rawQuery("SELECT count(*) FROM cookies WHERE " + where, null);
+ 				try {
+ 					return c.moveToFirst() ? c.getInt(0) : -1;
+ 				} finally {
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index fa35b7d..7fbf1fe 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -245,6 +245,92 @@ final class CbeEngine {
+ 		return true;
+ 	}
+ 
++	/* Google takes no sign-in in an app's WebView and asks for a browser. On a rooted TV the launcher's root helper
++	 * (native/atlvdec/rootd.c) opens the TV's own one for it, on an empty profile, when a page asks for the account; once
++	 * there is a session the engine gets that profile's cookies and loads the app's page again. Closed without a sign-in,
++	 * or without the helper: the page stays as it is. */
++	private static final String SIGN_IN = "https://accounts.google.com/";
++	private volatile String loaded;  // what the app has asked for last
++	private volatile boolean browserAsked;
++
++	private static native int nativeBrowser(String url);
++	private static native int nativeBrowserCookies(int browser, String file);
++	private static native void nativeBrowserEnd(int browser, boolean close);
++
++	private void browserSignIn(String page) {
++		if (browserAsked)
++			return;
++		browserAsked = true;
++		android.net.Uri p = android.net.Uri.parse(page);
++		String to = p.getQueryParameter("continue"), service = p.getQueryParameter("service");
++		final String then = loaded != null && loaded.startsWith(SIGN_IN) ? loaded : page;
++		final int browser = nativeBrowser(SIGN_IN + "ServiceLogin?continue=" + android.net.Uri.encode(to == null ? "https://www.google.com/" : to) +
++		                                  (service == null ? "" : "&service=" + android.net.Uri.encode(service)));
++		if (browser < 0)
++			return;
++		System.err.println(TAG + "sign-in: in the TV's browser");
++		new Thread("cbe-browser") {
++			public void run() {
++				File now = new File(data, "browser-cookies"), session = new File(data, "browser-session");
++				boolean have = false;
++				int r;
++				while ((r = nativeBrowserCookies(browser, now.getPath())) == 1) {
++					if (CbeCookies.count(now, "host_key='.google.com' AND name='SID'") <= 0)
++						continue;
++					if (!have)
++						nativeBrowserEnd(browser, false);  // the browser stores the rest as it closes
++					have = now.renameTo(session);
++				}
++				nativeBrowserEnd(browser, true);
++				now.delete();
++				System.err.println(TAG + "sign-in: browser closed (" + r + "), " + (have ? "with" : "no") + " session");
++				if (have)
++					restart(CbeEngine.this, session, then);
++				session.delete();
++			}
++		}.start();
++	}
++
++	/* the engine reads its cookies once, when it starts: so a new one, with those of file added */
++	private static synchronized void restart(CbeEngine old, File file, final String then) {
++		final WebView v = old.owner.get();
++		if (old != instance || old.closed)
++			return;
++		old.owner = new WeakReference<WebView>(null);  // its end is not the page's
++		old.send("quit", null);
++		for (int i = 0; i < 50 && !old.closed; i++)
++			android.os.SystemClock.sleep(100);
++		old.proc.destroy();
++		try {
++			old.proc.waitFor();
++		} catch (InterruptedException e) {
++		}
++		CbeCookies.add(old.data, file);
++		instance = null;
++		final CbeEngine e = get();
++		if (e != null) {
++			synchronized (old.scripts) {
++				for (String js : old.scripts) {
++					if (js.equals(DIALOGS))
++						continue;
++					e.scripts.add(js);
++					e.send("addscript", oneLine(js));
++				}
++			}
++			if (old.background != null)
++				e.send("bg", e.background = old.background);
++		}
++		if (v != null)
++			old.post(new Runnable() {
++				public void run() {
++					if (e == null || !e.load(v, then))
++						v.internalRendererGone(false);
++					else
++						e.browserAsked = true;  // once: Google has not taken the session
++				}
++			}, 0);
++	}
++
+ 	static void flushCookies() {
+ 		CbeEngine e = instance;
+ 		if (e != null)
+@@ -421,9 +507,11 @@ final class CbeEngine {
+ 	/* WebView.setBackgroundColor: the page background behind the document (0: transparent) */
+ 	void background(WebView v, int argb) {
+ 		if (owns(v) || owner.get() == null)
+-			send("bg", Integer.toHexString(argb));
++			send("bg", background = Integer.toHexString(argb));
+ 	}
+ 
++	private String background;
++
+ 	/* WebSettings.setUserAgentString: the engine has one view, so the name goes back to the engine's own when the next
+ 	 * page belongs to a WebView without one */
+ 	private String userAgent = "";
+@@ -442,6 +530,8 @@ final class CbeEngine {
+ 		if (closed || !claim(v))
+ 			return false;
+ 		url = u;
++		loaded = u;
++		browserAsked = false;
+ 		cookiesStale = true;
+ 		sendUserAgent(v);
+ 		String to = localOrigin(v, mapUrl(v, u)), js = to != null && to.equals(u) && u.startsWith("http") ? CbeCookies.script(data, u) : null;
+@@ -1133,6 +1223,8 @@ final class CbeEngine {
+ 			cookiesStale = true;
+ 		if (cookieEvent(ev, arg))
+ 			return;
++		if (ev.equals("finished") && arg.startsWith(SIGN_IN + "v3/signin/identifier"))
++			browserSignIn(arg);
+ 		post(new Runnable() {
+ 			public void run() {
+ 				WebView v = owner.get();
+-- 
+2.56.0
+
