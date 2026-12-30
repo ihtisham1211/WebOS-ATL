@@ -221,7 +221,45 @@ static int send_cookies(int c)
 	return ok;
 }
 
-/* The TV's browser at url, until it is closed or the app hangs up; in a process of its own. The profile is a file system in
+/* this app's id: the name of the folder it is installed in (ID/bin/run); "" if there is none */
+static const char *app_id(void)
+{
+	static char exe[256];
+	char *id = NULL;
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	for (int i = 0; n > 0 && i < 3; i++) {
+		exe[n] = 0;
+		if (!(id = strrchr(exe, '/')))
+			return "";
+		n = id - exe;
+	}
+	return id ? id + 1 : "";
+}
+
+/* what is in front: 'b' the browser, 'a' this app, 'o' another one or Home, 0 not known. The screen saver is over it */
+static int in_front(void)
+{
+	char b[1024], *id;
+	size_t n = 0;
+	ssize_t r;
+	int in, out = luna(1, "luna://com.webos.applicationManager/getForegroundAppInfo", "{}", &in);
+	struct pollfd p = {out, POLLIN, 0};
+	if (out < 0)
+		return 0;
+	while (n < sizeof(b) - 1 && poll(&p, 1, 3000) > 0 && (r = read(out, b + n, sizeof(b) - 1 - n)) > 0)
+		n += (size_t)r;
+	b[n] = 0;
+	close(in), close(out);
+	if (!(id = strstr(b, "\"appId\"")) || !(id = strchr(id + 7, '"')))
+		return 0;
+	id[1 + strcspn(id + 1, "\"")] = 0;
+	if (!*++id || strstr(id, "screensaver"))
+		return 0;
+	return !strcmp(id, "com.webos.app.browser") ? 'b' : !strcmp(id, app_id()) ? 'a' : 'o';
+}
+
+/* The TV's browser at url, until it is closed, the app hangs up or the user goes elsewhere (Home: -ECANCELED, else nothing
+ * would show the app, which waits behind it, again); in a process of its own. The profile is a file system in
  * memory over the real one's folder, seen by this process and the browser only, and gone with them. */
 static int browse(int c, const char *url)
 {
@@ -286,8 +324,15 @@ static int browse(int c, const char *url)
 		_exit(127);
 	}
 	struct pollfd p = {c, POLLIN, 0};
-	while (!stop && !waitpid(b, NULL, WNOHANG) && !poll(&p, 1, 500)) /* anything from the app: it has what it needs, or is gone */
+	int front = 0, seen = 0, left = 0;
+	for (n = 1; !stop && left < 2 && !waitpid(b, NULL, WNOHANG) && !poll(&p, 1, 500); n++) { /* anything from the app: it has what it needs, or is gone */
 		send_cookies(c);
+		if (n % 4)
+			continue;
+		front = in_front();
+		seen |= front == 'b';
+		left = seen && (front == 'a' || front == 'o') ? left + 1 : 0;
+	}
 	recv(c, arg, sizeof(arg), MSG_DONTWAIT); /* closed with something unread, the last answers would not arrive */
 	kill(b, SIGTERM); /* it stores its cookies then */
 	for (n = 0; n < 50 && !waitpid(b, NULL, WNOHANG); n++)
@@ -295,26 +340,16 @@ static int browse(int c, const char *url)
 	if (n == 50)
 		kill(b, SIGKILL), waitpid(b, NULL, 0);
 	send_cookies(c);
-	return 0;
+	return left == 2 && front == 'o' ? -ECANCELED : 0;
 }
 
-/* this app to the front again: the folder it is installed in has its id */
+/* this app to the front again, for webOS; its window comes by itself (xdgshim) */
 static void app_front(void)
 {
-	char exe[256], msg[320], *id;
-	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-	for (int i = 0; n > 0 && i < 2; i++) { /* ID/bin/run */
-		exe[n] = 0;
-		if (!(id = strrchr(exe, '/')))
-			return;
-		n = id - exe;
-	}
-	if (n <= 0)
+	char msg[320];
+	if (!*app_id())
 		return;
-	exe[n] = 0;
-	if (!(id = strrchr(exe, '/')))
-		return;
-	snprintf(msg, sizeof(msg), "{\"id\":\"%s\"}", id + 1);
+	snprintf(msg, sizeof(msg), "{\"id\":\"%s\"}", app_id());
 	luna_call("luna://com.webos.applicationManager/launch", msg);
 }
 

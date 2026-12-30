@@ -793,11 +793,33 @@ void connect_srv(const char *target)
  * asks a running app to come back and nothing raises the ATL window. A window that stays minimized for
  * cfg.home_close seconds gets xdg_toplevel.close, as the close event of webOS does (GTK closes, ATL exits); if the
  * app is still connected 10 s later, xdgshim exits, which drops its Wayland connection. The next start is a fresh one.
- */
+ * Not while <shown_path>.away exists: the app waits for the TV's browser (a sign-in). <shown_path>.front, made by the app
+ * at its end, brings the window back. */
+static int away_file(const char *end, int (*what)(const char *))
+{
+	char p[512];
+	return cfg.shown_path && snprintf(p, sizeof p, "%s.%s", cfg.shown_path, end) < (int)sizeof p && what(p) == 0;
+}
+static int there(const char *p) { return access(p, F_OK); }
 static void home_check(void)
 {
+	static int away;
+	if (!home.since) away = 0; /* a .front nobody waited for is not for the next Home */
 	if (!home.since || cfg.home_close <= 0) return;
 	double t = now_s();
+	if (!home.closed_at && away_file("away", there)) {
+		if (!away) fprintf(stderr, "xdgshim: %.2f the app waits for the TV's browser: it stays open\n", t);
+		away = 1;
+		home.since = t;
+	}
+	if (away && !home.closed_at && card_top && away_file("front", unlink)) {
+		struct mb b;
+		fprintf(stderr, "xdgshim: %.2f the browser is done: the window comes back\n", t);
+		mb_start(&b, card_top, WL_WEBOS_SHELL_SURFACE_SET_STATE);
+		mb_u(&b, WL_WEBOS_SHELL_SURFACE_STATE_FULLSCREEN);
+		mb_send(&b, &srv);
+		home.since = t;
+	}
 	if (!home.closed_at && t - home.since >= cfg.home_close) {
 		struct mb b;
 		fprintf(stderr, "xdgshim: %.2f window hidden for %.0f s: closing the app\n", t, t - home.since);

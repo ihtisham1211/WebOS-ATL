@@ -103,7 +103,8 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-U_TIME_BITS", "-U_FILE_OFFSET_BITS", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, '-DROOTD_BROWSER="%s/chrome"' % B, '-DROOTD_PROFILE="%s"' % P, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
     # the TV's screen state: luna-send prints what is written into the pipe, and ends with its stdin
     os.mkfifo(d + "/power")
-    open(d + "/luna-send", "w").write('#!/bin/sh\necho "$@" >> %s/luna.args\ncase "$1" in -n) case "$*" in *closeBy*) touch %s/out/b.close;; esac; echo; exit;; esac\ncat <> %s/power &\ncat > /dev/null\nkill $!\necho end >> %s/luna.end\n' % (d, d, d, d))
+    open(d + "/luna-send", "w").write('#!/bin/sh\necho "$@" >> %s/luna.args\ncase "$1" in -n) case "$*" in *closeBy*) touch %s/out/b.close;; *getForeground*) cat %s/front; exit;; esac; echo; exit;; esac\ncat <> %s/power &\ncat > /dev/null\nkill $!\necho end >> %s/luna.end\n' % (d, d, d, d, d))
+    open(d + "/front", "w").write('{"returnValue":true,"appId":""}')
     os.chmod(d + "/luna-send", 0o755)
     os.environ["PATH"] = d + ":" + os.environ["PATH"]
     open(gov, "w").write("ondemand")  # a file is not cut by a shorter write as sysfs is: compared by its start
@@ -169,6 +170,24 @@ with tempfile.TemporaryDirectory() as d:
         threading.Thread(target=mine.wait).start()
         got = browse(sock, url, True)
         check("the user's own browser is closed first, in the normal way", mine.returncode == 0 and got == ["first", "last"], (mine.returncode, got))
+        def fronts(*ids):  # what is in front, 3 s each
+            for i in ids:
+                open(d + "/front.new", "w").write('{"returnValue":true, "appId":"%s","windowId":""}' % i)
+                os.rename(d + "/front.new", d + "/front"), time.sleep(3)
+        for name, ids, want in (("Home in the browser ends it, and the app does not come back", ("com.webos.app.browser", "com.webos.app.home", "com.webos.app.home"), ["first", "last", "-125"]),
+                                ("the app opened again ends it", ("com.webos.app.browser", "tmp", "tmp"), ["first", "last"])):
+            time.sleep(.5)  # the sign-in before has called the app back by then
+            open(d + "/luna.args", "w").close()
+            threading.Thread(target=fronts, args=ids).start()
+            t0 = time.time()
+            got = browse(sock, url, False)
+            time.sleep(.5)
+            back = "applicationManager/launch" in open(d + "/luna.args").read()
+            check(name, got == want and 5 < time.time() - t0 < 9.5 and back == (len(want) == 2), (got, back, time.time() - t0))
+            time.sleep(1)
+        threading.Thread(target=fronts, args=("other", "com.webos.app.browser", "com.webos.app.screensaver", "")).start()
+        got = browse(sock, url, False)
+        check("not before the browser is there, nor by the screen saver", got == ["first", "last"], got)
         check("still there after a sign-in", ask(sock, bus + "/001") == "0 fd 1201")
         app2 = subprocess.Popen(["sleep", "60"], preexec_fn=lambda: os.setuid(UID))
         time.sleep(.2)

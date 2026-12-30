@@ -1,4 +1,4 @@
-From ec8b5d5ba969800ca01f654b17cec8a9900f85e5 Mon Sep 17 00:00:00 2001
+From 645e828e20ccaf14d42a6214006d790e3de3402b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 14:32:25 -0600
 Subject: [PATCH] android.webkit: Google's sign-in in the TV's own browser on a
@@ -9,10 +9,10 @@ asks for the account, the launcher's root helper ($ATL_ROOTD, native/atlvdec/roo
 profile. Once there is a session, the web engine starts again with that profile's cookies and loads the app's page. Without
 the helper, or when the browser is closed without a sign-in, the page stays as it was.
 ---
- src/api-impl-jni/android_hardware_usb.c     | 92 ++++++++++++++++----
- src/api-impl/android/webkit/CbeCookies.java | 29 ++++++-
- src/api-impl/android/webkit/CbeEngine.java  | 94 ++++++++++++++++++++-
- 3 files changed, 197 insertions(+), 18 deletions(-)
+ src/api-impl-jni/android_hardware_usb.c     |  92 +++++++++++++---
+ src/api-impl/android/webkit/CbeCookies.java |  29 ++++-
+ src/api-impl/android/webkit/CbeEngine.java  | 111 +++++++++++++++++++-
+ 3 files changed, 214 insertions(+), 18 deletions(-)
 
 diff --git a/src/api-impl-jni/android_hardware_usb.c b/src/api-impl-jni/android_hardware_usb.c
 index a8b840b..595ed73 100644
@@ -183,10 +183,10 @@ index 8b4b010..c2111c7 100644
  					return c.moveToFirst() ? c.getInt(0) : -1;
  				} finally {
 diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
-index fa35b7d..7fbf1fe 100644
+index fa35b7d..56d4b9f 100644
 --- a/src/api-impl/android/webkit/CbeEngine.java
 +++ b/src/api-impl/android/webkit/CbeEngine.java
-@@ -245,6 +245,92 @@ final class CbeEngine {
+@@ -245,6 +245,109 @@ final class CbeEngine {
  		return true;
  	}
  
@@ -209,10 +209,16 @@ index fa35b7d..7fbf1fe 100644
 +		android.net.Uri p = android.net.Uri.parse(page);
 +		String to = p.getQueryParameter("continue"), service = p.getQueryParameter("service");
 +		final String then = loaded != null && loaded.startsWith(SIGN_IN) ? loaded : page;
++		// xdgshim closes an app whose window is hidden, but not with this file there; .front: the window comes back
++		final File away = new File(data, "owner.shown.away"), front = new File(data, "owner.shown.front");
++		front.delete();
++		touch(away);
 +		final int browser = nativeBrowser(SIGN_IN + "ServiceLogin?continue=" + android.net.Uri.encode(to == null ? "https://www.google.com/" : to) +
 +		                                  (service == null ? "" : "&service=" + android.net.Uri.encode(service)));
-+		if (browser < 0)
++		if (browser < 0) {
++			away.delete();
 +			return;
++		}
 +		System.err.println(TAG + "sign-in: in the TV's browser");
 +		new Thread("cbe-browser") {
 +			public void run() {
@@ -229,11 +235,22 @@ index fa35b7d..7fbf1fe 100644
 +				nativeBrowserEnd(browser, true);
 +				now.delete();
 +				System.err.println(TAG + "sign-in: browser closed (" + r + "), " + (have ? "with" : "no") + " session");
++				if (have || r != -125)  // ECANCELED: the user has gone Home or to another app
++					touch(front);
 +				if (have)
 +					restart(CbeEngine.this, session, then);
 +				session.delete();
++				away.delete();
 +			}
 +		}.start();
++	}
++
++	private static void touch(File f) {
++		try {
++			f.createNewFile();
++		} catch (java.io.IOException e) {
++			System.err.println(TAG + "sign-in: " + e);
++		}
 +	}
 +
 +	/* the engine reads its cookies once, when it starts: so a new one, with those of file added */
@@ -279,7 +296,7 @@ index fa35b7d..7fbf1fe 100644
  	static void flushCookies() {
  		CbeEngine e = instance;
  		if (e != null)
-@@ -421,9 +507,11 @@ final class CbeEngine {
+@@ -421,9 +524,11 @@ final class CbeEngine {
  	/* WebView.setBackgroundColor: the page background behind the document (0: transparent) */
  	void background(WebView v, int argb) {
  		if (owns(v) || owner.get() == null)
@@ -292,7 +309,7 @@ index fa35b7d..7fbf1fe 100644
  	/* WebSettings.setUserAgentString: the engine has one view, so the name goes back to the engine's own when the next
  	 * page belongs to a WebView without one */
  	private String userAgent = "";
-@@ -442,6 +530,8 @@ final class CbeEngine {
+@@ -442,6 +547,8 @@ final class CbeEngine {
  		if (closed || !claim(v))
  			return false;
  		url = u;
@@ -301,7 +318,7 @@ index fa35b7d..7fbf1fe 100644
  		cookiesStale = true;
  		sendUserAgent(v);
  		String to = localOrigin(v, mapUrl(v, u)), js = to != null && to.equals(u) && u.startsWith("http") ? CbeCookies.script(data, u) : null;
-@@ -1133,6 +1223,8 @@ final class CbeEngine {
+@@ -1133,6 +1240,8 @@ final class CbeEngine {
  			cookiesStale = true;
  		if (cookieEvent(ev, arg))
  			return;

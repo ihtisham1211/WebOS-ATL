@@ -57,7 +57,8 @@ its id tables are 3.4 MB and must stay in `.bss` (an initialized struct goes int
 ## Behaviour worth knowing
 
 - **Close on Home:** webOS minimizes the window on Home and tells the Android app nothing, so it kept playing; after
-  `XDGSHIM_HOME_CLOSE` seconds xdgshim sends `xdg_toplevel.close`, and exits 10 s later if the app is still there.
+  `XDGSHIM_HOME_CLOSE` seconds xdgshim sends `xdg_toplevel.close`, and exits 10 s later if the app is still there. Not while
+  `$XDGSHIM_SHOWN.away` exists (the app waits for the TV's browser); `$XDGSHIM_SHOWN.front` brings the window back.
 - **Frame copies on demand:** the soft cursor and a video hole need a copy of every frame (two buffers, about 12 MB
   PSS at 1080p). They exist only in pointer mode, with a video hole (not with `HOLE=clear`), during its 2 s key
   grace, or with `XDGSHIM_CLEAR`; otherwise frames go straight to the compositor.

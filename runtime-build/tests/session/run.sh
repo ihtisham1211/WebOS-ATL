@@ -26,5 +26,6 @@ for l in sys.stdin:
 [ "$got" = "$want" ] && echo "orders PASS" || { echo "orders FAIL $got"; bad=$((bad+1)); }
 ask='browser https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fshop.a.b%2F%3Fa%3D1&service=s end'
 [ "$(cat $H/root.log)" = "$(printf '%s\n%s' "$ask" "$ask")" ] && echo "browser PASS" || { echo "browser FAIL $(cat $H/root.log)"; bad=$((bad+1)); }
+[ -e $H/cbe/owner.shown.front ] && [ ! -e $H/cbe/owner.shown.away ] && echo "window PASS" || { echo "window FAIL $(ls $H/cbe)"; bad=$((bad+1)); }
 [ -n "$o1" ] && [ "$o1" = "$o2" ] && echo "origin PASS $o1" || { echo "origin FAIL '$o1', then '$o2'"; bad=$((bad+1)); }
 [ $bad = 0 ] && echo "ALL PASS" || { echo "FAIL ($bad)"; exit 1; }

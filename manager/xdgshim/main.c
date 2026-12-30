@@ -22,7 +22,12 @@ int main(int argc, char **argv)
 	cfg.import_path = getenv("XDGSHIM_IMPORT") && *getenv("XDGSHIM_IMPORT") ? getenv("XDGSHIM_IMPORT") : NULL;
 	cfg.group_name = getenv("XDGSHIM_GROUP") && *getenv("XDGSHIM_GROUP") ? getenv("XDGSHIM_GROUP") : NULL;
 	cfg.shown_path = getenv("XDGSHIM_SHOWN") && *getenv("XDGSHIM_SHOWN") ? getenv("XDGSHIM_SHOWN") : NULL;
-	if (cfg.shown_path) unlink(cfg.shown_path); /* a stale marker of the last run */
+	if (cfg.shown_path) { /* stale markers of the last run */
+		char p[512];
+		unlink(cfg.shown_path);
+		snprintf(p, sizeof p, "%s.away", cfg.shown_path), unlink(p);
+		snprintf(p, sizeof p, "%s.front", cfg.shown_path), unlink(p);
+	}
 	cfg.export_path = getenv("XDGSHIM_EXPORT") && *getenv("XDGSHIM_EXPORT") ? getenv("XDGSHIM_EXPORT") : NULL;
 	cfg.export_type = getenv("XDGSHIM_EXPORT_TYPE") ? atoi(getenv("XDGSHIM_EXPORT_TYPE")) : 0;
 	cfg.no_unmute = getenv("XDGSHIM_NOUNMUTE") && !strcmp(getenv("XDGSHIM_NOUNMUTE"), "1");
