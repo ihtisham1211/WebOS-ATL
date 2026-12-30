@@ -30,6 +30,7 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Animated icons show and move**, and so do pictures made of frames; volume and battery icons follow their level.
 - **Apps with styled drop-down lists start,** and so do apps that watch for new photos.
 - **Apps with Material's progress bar start** instead of closing at once.
+- **Animated icons no longer keep the processor busy.** Small animated icons were painted at their full size, often 1000x1000, for every frame.
 - **Letter-spaced text is whole.** The last letters of buttons and labels were cut or moved to a second line.
 - **Sign-ins in the TV's browser engine no longer lock its cookies**, which hung the app until it was restarted.
 - **OK in a video player whose controls are hidden** reaches the app again; some apps got a DOWN instead.
@@ -45,6 +46,13 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Web pages inside apps get the browser name the app sets.** It was dropped, so a site could show its TV version or turn the page away.
 - **Questions a web page asks** (alert, confirm, prompt) reach the app. They were answered with "no" at once.
 - **Apps made of web pages** find the app's own functions from the first script on. They were missing for a moment, which could stop such an app at its start. Pages from the internet still have to wait that moment.
+
+## 0.2.268
+
+A version for testing, mainly for TVs with webOS 3.4. Its new part has run only without a TV so far, so please report how it goes.
+
+- **webOS 3.4 with a PowerVR graphics chip: Flutter, Unity and other OpenGL apps.** They showed only about two pictures a second and seemed to hang at the start, because the processor had to copy every picture. The graphics chip now does this work.
+- **Everything from 0.2.266 and 0.2.267**, except web pages inside apps on webOS 3. If you need those there, stay on 0.2.267.
 
 ## 0.2.262
 
