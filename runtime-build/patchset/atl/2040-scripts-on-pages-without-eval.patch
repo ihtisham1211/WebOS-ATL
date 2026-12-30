@@ -1,4 +1,4 @@
-From 420b053ed2eb8f3b9f8ccbb6c1c6fb0600c38c8e Mon Sep 17 00:00:00 2001
+From 43d75c76a62ef0c3801692941a7e7063bfafc6fc Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 13:11:50 -0600
 Subject: [PATCH] Scripts of an app run on pages that refuse eval()
@@ -8,11 +8,11 @@ eval() in the page. Pages with Trusted Types or a strict Content-Security-Policy
 there, Google's and YouTube's among them. On Android a page has no say in this. The scripts now reach the engine as they
 are; only a script whose value is asked for is still tried with eval() first, and runs without it where that is refused.
 ---
- src/api-impl/android/webkit/CbeEngine.java | 39 ++++++++++++++++++----
- 1 file changed, 33 insertions(+), 6 deletions(-)
+ src/api-impl/android/webkit/CbeEngine.java | 56 +++++++++++++++++-----
+ 1 file changed, 44 insertions(+), 12 deletions(-)
 
 diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
-index a1d8e17..a2e37c8 100644
+index a1d8e17..fa35b7d 100644
 --- a/src/api-impl/android/webkit/CbeEngine.java
 +++ b/src/api-impl/android/webkit/CbeEngine.java
 @@ -118,6 +118,7 @@ final class CbeEngine {
@@ -23,7 +23,24 @@ index a1d8e17..a2e37c8 100644
  	private final ArrayList<String> scripts = new ArrayList<String>();
  
  	private CbeEngine() throws Exception {
-@@ -352,6 +353,7 @@ final class CbeEngine {
+@@ -294,12 +295,13 @@ final class CbeEngine {
+ 	private String earlyScripts() {
+ 		if (bridgePort == 0)
+ 			return "";
+-		StringBuilder js = new StringBuilder("<script>window.atlBridge={call:function(n,a){try{var x=new XMLHttpRequest();" +
++		String bridge = "{call:function(n,a){try{var x=new XMLHttpRequest();" +
+ 			"x.open('POST','http://127.0.0.1:" + bridgePort + "/call/'+encodeURIComponent(n),false);" +
+-			"x.send(JSON.stringify(a===undefined?null:a));return x.responseText;}catch(e){return null;}}};");
++			"x.send(JSON.stringify(a===undefined?null:a));return x.responseText;}catch(e){return null;}}}";
++		StringBuilder js = new StringBuilder("<script>");
+ 		synchronized (scripts) {
+ 			for (String s : scripts)
+-				js.append(s).append(";\n");
++				js.append(s.replace("__ATL_BRIDGE__", bridge)).append(";\n");
+ 		}
+ 		StringBuilder ascii = new StringBuilder();  // the page's encoding is not known here
+ 		for (char c : js.toString().replace("</", "<\\/").toCharArray())
+@@ -352,6 +354,7 @@ final class CbeEngine {
  			closed = true;
  			pending = new ArrayList<ValueCallback<String>>(evals.values());
  			evals.clear();
@@ -31,7 +48,7 @@ index a1d8e17..a2e37c8 100644
  			rendererOwner = owner.get();
  		}
  		System.err.println(TAG + "helper connection closed");
-@@ -382,9 +384,11 @@ final class CbeEngine {
+@@ -382,11 +385,17 @@ final class CbeEngine {
  		}
  	}
  
@@ -44,8 +61,14 @@ index a1d8e17..a2e37c8 100644
 +		return JSONObject.quote(script);
  	}
  
++	/* First in each of our own scripts: the way into the app, put in by the helper. Known to the script only: as on Android,
++	 * a page finds nothing of the app but the objects it was given. */
++	private static final String BRIDGE = "var atlBridge=__ATL_BRIDGE__;";
++
  	/* the WebView that shows the engine; false if another live, attached WebView already has it */
-@@ -876,8 +880,10 @@ final class CbeEngine {
+ 	synchronized boolean claim(WebView v) {
+ 		/* The closed flag and the owner must be checked/assigned together. Otherwise a first
+@@ -876,8 +885,10 @@ final class CbeEngine {
  		synchronized (evals) {
  			disconnected = closed;
  			id = disconnected ? 0 : nextEval++;
@@ -57,32 +80,51 @@ index a1d8e17..a2e37c8 100644
  		}
  		if (disconnected) {
  			post(new Runnable() {
-@@ -885,8 +891,22 @@ final class CbeEngine {
+@@ -885,13 +896,27 @@ final class CbeEngine {
  			}, 0);
  			return;
  		}
 -		send("js", "(function(){var r;try{r=" + oneLine(script) + ";}catch(e){r=null}" +
 -		           "if(r===undefined)r=null;window.atlBridge&&atlBridge.call('__jsr',{i:" + id + ",v:r});})()");
-+		send("js", "(function(){var r;try{r=(0,eval)(" + JSONObject.quote(script) + ");}catch(e){" +
-+		           "if(e instanceof EvalError&&window.atlBridge){window.__atlEval=" + id + ";atlBridge.call('__jsr',{i:" + id + ",csp:1});return;}" +
++		send("js", "(function(){" + BRIDGE + "var r;try{r=(0,eval)(" + JSONObject.quote(script) + ");}catch(e){" +
++		           "if(e instanceof EvalError){window.__atlEval=" + id + ";atlBridge.call('__jsr',{i:" + id + ",csp:1});return;}" +
 +		           "r=null}" + result(id) + "})()");
 +	}
 +
 +	private static String result(int id) {
-+		return "if(r===undefined)r=null;window.atlBridge&&atlBridge.call('__jsr',{i:" + id + ",v:r});";
++		return "if(r===undefined)r=null;atlBridge.call('__jsr',{i:" + id + ",v:r});";
 +	}
 +
 +	/* The page allows no eval(), the only way to the value of a script of several statements. So first as an expression,
 +	 * which is what apps that want a value send: (function(){...})(), document.title. Should the engine not be able to
 +	 * read it as one, nothing of it runs, and it runs as statements, with null as the result. */
 +	private void evaluateWithoutEval(int id, String script) {
-+		String mine = "if(window.__atlEval===" + id + "){window.__atlEval=0;";
-+		send("js", oneLine(mine + "(function(){var r;try{r=(\n" + script.replaceAll("[;\\s]+$", "") + "\n);}catch(e){r=null}" + result(id) + "})()}"));
-+		send("js", oneLine(mine + "try{\n" + script + "\n}catch(e){}(function(){var r;" + result(id) + "})()}"));
++		String mine = "if(window.__atlEval===" + id + "){delete window.__atlEval;";
++		send("js", oneLine(mine + "(function(){" + BRIDGE + "var r;try{r=(\n" + script.replaceAll("[;\\s]+$", "") + "\n);}catch(e){r=null}" + result(id) + "})()}"));
++		send("js", oneLine(mine + "try{\n" + script + "\n}catch(e){}(function(){" + BRIDGE + "var r;" + result(id) + "})()}"));
  	}
  
  	/* a page's alert, confirm and prompt go to the app's WebChromeClient; the engine answered them with cancel at once */
-@@ -1080,9 +1100,16 @@ final class CbeEngine {
+ 	private static final String DIALOGS =
+-		"(function(){if(window.__atlDlg)return;window.__atlDlg=1;var c=function(t,m,d){try{return JSON.parse(window.atlBridge&&atlBridge.call('__dlg'," +
++		"(function(){" + BRIDGE + "var c=function(t,m,d){try{return JSON.parse(atlBridge.call('__dlg'," +
+ 		"{t:t,m:m===undefined?'':String(m),d:d===undefined?'':String(d)}))||{};}catch(e){return {};}};" +
+ 		"window.alert=function(m){c(0,m);};window.confirm=function(m){return !!c(1,m).ok;};" +
+ 		"window.prompt=function(m,d){var r=c(2,m,d);return r.ok?r.s||'':null;};})()";
+@@ -917,10 +942,10 @@ final class CbeEngine {
+ 
+ 	/* addJavascriptInterface: the object, on every page, calling back through the bridge (synchronous XHR) */
+ 	void addInterface(WebView v, String name, ArrayList<String> methods) {
+-		StringBuilder js = new StringBuilder("(function(){var n=").append(JSONObject.quote(name)).append(",o={};[");
++		StringBuilder js = new StringBuilder("(function(){").append(BRIDGE).append("var n=").append(JSONObject.quote(name)).append(",o={};[");
+ 		for (int i = 0; i < methods.size(); i++)
+ 			js.append(i > 0 ? "," : "").append(JSONObject.quote(methods.get(i)));
+-		js.append("].forEach(function(m){o[m]=function(){if(!window.atlBridge)return undefined;" +
++		js.append("].forEach(function(m){o[m]=function(){" +
+ 		          "var a=Array.prototype.slice.call(arguments).map(function(x){return x===undefined?{'\u0001atlUndefined':1}:x;});" +
+ 		          "var r=atlBridge.call('__jsi',{o:n,m:m,a:a});" +
+ 		          "if(r==null||r==='')return undefined;r=JSON.parse(r);if(r.e!==undefined)throw new Error(r.e);return r.v;};});" +
+@@ -1080,9 +1105,16 @@ final class CbeEngine {
  				} else if (p.length == 3 && p[1].equals("__jsr")) {
  					JSONObject o = new JSONObject(p[2]);
  					final ValueCallback<String> cb;

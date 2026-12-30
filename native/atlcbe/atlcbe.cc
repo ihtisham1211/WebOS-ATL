@@ -22,7 +22,8 @@
 //   close (window.close) | gone (renderer died) | backtop (BACK on the first page: the app handles it)
 // --atlcbe=tcp: a loopback TCP control port instead, written to <data>/control.port (ATL's Java side).
 // addscript <js>: run on every new document (after the bridge shim) and now (addJavascriptInterface).
-// <js> of addscript and js may be a JSON string ("..."): a script of several lines.
+// <js> of addscript and js may be a JSON string ("..."): a script of several lines. Its first __ATL_BRIDGE__ becomes
+//   the bridge object.
 // Switches (after --atlcbe=<socket>): --data=<dir> (user data, logs) --group=<name> --app-path=<dir>
 //   --appid=<id> --url=<first url, optional> and any Chromium switch.
 //
@@ -464,19 +465,28 @@ void h_aborted(void*, const S* url) {
   emit("aborted %s", cs(url));
 }
 void h_render_created(void*, int pid) { logf("renderer pid %d", pid); }
+// the way from a script into the app, for our own scripts only: a page must not find it (Android's pages see nothing of
+// the app but the objects it gives them)
+S bridge_js() {
+  char js[400];
+  snprintf(js, sizeof js,
+           "{call:function(n,a){try{var x=new XMLHttpRequest();"
+           "x.open('POST','http://127.0.0.1:%d/call/'+encodeURIComponent(n),false);"
+           "x.send(JSON.stringify(a===undefined?null:a));return x.responseText;}catch(e){return null;}}}",
+           O.bridge_port);
+  return js;
+}
 void h_clear_window(void* self) {
   char js[2048];
   // BACK (webOS keyCode 461, "GoBack"/"BrowserBack") goes to the Android app as on a phone, where the Activity gets
   // BACK before its WebView: the page never sees it; the app's onBackPressed decides (its own page back, close).
   snprintf(js, sizeof js,
-           "window.atlBridge={call:function(n,a){try{var x=new XMLHttpRequest();"
-           "x.open('POST','http://127.0.0.1:%d/call/'+encodeURIComponent(n),false);"
-           "x.send(JSON.stringify(a===undefined?null:a));return x.responseText;}catch(e){return null;}}};"
-           "if(!window.__atlBack){window.__atlBack=1;var b=function(e){if(e.keyCode==461||e.key=='GoBack'||"
+           "(function(){if(window.__atlBack)return;Object.defineProperty(window,'__atlBack',{value:1});"
+           "var atlBridge=%s;var b=function(e){if(e.keyCode==461||e.key=='GoBack'||"
            "e.key=='BrowserBack'){e.preventDefault();e.stopImmediatePropagation();"
            "if(e.type=='keydown'&&!e.repeat)atlBridge.call('__back',null);}};"
-           "window.addEventListener('keydown',b,true);window.addEventListener('keyup',b,true);}",
-           O.bridge_port);
+           "window.addEventListener('keydown',b,true);window.addEventListener('keyup',b,true);})();",
+           bridge_js().c_str());
   pthread_mutex_lock(&g_scripts_mu);
   S all = S(js) + g_scripts;
   pthread_mutex_unlock(&g_scripts_mu);
@@ -1036,7 +1046,11 @@ int owner_wait(void*) {
 
 int leave(void*) { _exit(0); }
 // a script from ATL: itself, or as a JSON string when it may have several lines
-S script_of(const char* arg) { return *arg == '"' ? json_string(arg + 1, arg + strlen(arg)) : S(arg); }
+S script_of(const char* arg) {
+  S js = *arg == '"' ? json_string(arg + 1, arg + strlen(arg)) : S(arg);
+  size_t at = js.find("__ATL_BRIDGE__");  // the first is ours, before anything of the app's
+  return at == S::npos ? js : js.replace(at, 14, bridge_js());
+}
 int run_cmd(void* p) {
   char* line = (char*)p;
   char* arg = strchr(line, ' ');
