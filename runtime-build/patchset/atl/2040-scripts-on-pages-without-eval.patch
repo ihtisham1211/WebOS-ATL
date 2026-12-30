@@ -1,0 +1,105 @@
+From 420b053ed2eb8f3b9f8ccbb6c1c6fb0600c38c8e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 13:11:50 -0600
+Subject: [PATCH] Scripts of an app run on pages that refuse eval()
+
+With the TV's web engine every script of an app (evaluateJavascript, addJavascriptInterface, page dialogs) went through
+eval() in the page. Pages with Trusted Types or a strict Content-Security-Policy refuse that, so nothing of it worked
+there, Google's and YouTube's among them. On Android a page has no say in this. The scripts now reach the engine as they
+are; only a script whose value is asked for is still tried with eval() first, and runs without it where that is refused.
+---
+ src/api-impl/android/webkit/CbeEngine.java | 39 ++++++++++++++++++----
+ 1 file changed, 33 insertions(+), 6 deletions(-)
+
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index a1d8e17..a2e37c8 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -118,6 +118,7 @@ final class CbeEngine {
+ 	private int bridgePort;
+ 	private int nextEval = 1;
+ 	private final Map<Integer, ValueCallback<String>> evals = new HashMap<Integer, ValueCallback<String>>();
++	private final Map<Integer, String> evalScripts = new HashMap<Integer, String>();  // with evals, for evaluateWithoutEval
+ 	private final ArrayList<String> scripts = new ArrayList<String>();
+ 
+ 	private CbeEngine() throws Exception {
+@@ -352,6 +353,7 @@ final class CbeEngine {
+ 			closed = true;
+ 			pending = new ArrayList<ValueCallback<String>>(evals.values());
+ 			evals.clear();
++			evalScripts.clear();
+ 			rendererOwner = owner.get();
+ 		}
+ 		System.err.println(TAG + "helper connection closed");
+@@ -382,9 +384,11 @@ final class CbeEngine {
+ 		}
+ 	}
+ 
+-	/* a script as one line: newlines inside it (comments, template strings) survive as JSON escapes */
++	/* a script as one line: newlines inside it (comments, template strings) survive as JSON escapes, which the helper
++	 * takes back. Not eval() in the page: a page with Trusted Types or a strict Content-Security-Policy refuses that,
++	 * and an app's scripts run there on Android. */
+ 	private static String oneLine(String script) {
+-		return "(0,eval)(" + JSONObject.quote(script) + ")";
++		return JSONObject.quote(script);
+ 	}
+ 
+ 	/* the WebView that shows the engine; false if another live, attached WebView already has it */
+@@ -876,8 +880,10 @@ final class CbeEngine {
+ 		synchronized (evals) {
+ 			disconnected = closed;
+ 			id = disconnected ? 0 : nextEval++;
+-			if (!disconnected)
++			if (!disconnected) {
+ 				evals.put(id, cb);
++				evalScripts.put(id, script);
++			}
+ 		}
+ 		if (disconnected) {
+ 			post(new Runnable() {
+@@ -885,8 +891,22 @@ final class CbeEngine {
+ 			}, 0);
+ 			return;
+ 		}
+-		send("js", "(function(){var r;try{r=" + oneLine(script) + ";}catch(e){r=null}" +
+-		           "if(r===undefined)r=null;window.atlBridge&&atlBridge.call('__jsr',{i:" + id + ",v:r});})()");
++		send("js", "(function(){var r;try{r=(0,eval)(" + JSONObject.quote(script) + ");}catch(e){" +
++		           "if(e instanceof EvalError&&window.atlBridge){window.__atlEval=" + id + ";atlBridge.call('__jsr',{i:" + id + ",csp:1});return;}" +
++		           "r=null}" + result(id) + "})()");
++	}
++
++	private static String result(int id) {
++		return "if(r===undefined)r=null;window.atlBridge&&atlBridge.call('__jsr',{i:" + id + ",v:r});";
++	}
++
++	/* The page allows no eval(), the only way to the value of a script of several statements. So first as an expression,
++	 * which is what apps that want a value send: (function(){...})(), document.title. Should the engine not be able to
++	 * read it as one, nothing of it runs, and it runs as statements, with null as the result. */
++	private void evaluateWithoutEval(int id, String script) {
++		String mine = "if(window.__atlEval===" + id + "){window.__atlEval=0;";
++		send("js", oneLine(mine + "(function(){var r;try{r=(\n" + script.replaceAll("[;\\s]+$", "") + "\n);}catch(e){r=null}" + result(id) + "})()}"));
++		send("js", oneLine(mine + "try{\n" + script + "\n}catch(e){}(function(){var r;" + result(id) + "})()}"));
+ 	}
+ 
+ 	/* a page's alert, confirm and prompt go to the app's WebChromeClient; the engine answered them with cancel at once */
+@@ -1080,9 +1100,16 @@ final class CbeEngine {
+ 				} else if (p.length == 3 && p[1].equals("__jsr")) {
+ 					JSONObject o = new JSONObject(p[2]);
+ 					final ValueCallback<String> cb;
++					String again = null;
+ 					synchronized (evals) {
+-						cb = evals.remove(o.getInt("i"));
++						int id = o.getInt("i");
++						if (o.has("csp"))
++							again = evalScripts.get(id);
++						evalScripts.remove(id);
++						cb = again != null ? null : evals.remove(id);
+ 					}
++					if (again != null)
++						evaluateWithoutEval(o.getInt("i"), again);
+ 					Object val = o.opt("v");
+ 					final String json = val == null || val == JSONObject.NULL ? "null"
+ 					                    : val instanceof String ? JSONObject.quote((String)val) : val.toString();
+-- 
+2.56.0
+

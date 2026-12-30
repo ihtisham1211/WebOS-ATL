@@ -22,6 +22,7 @@
 //   close (window.close) | gone (renderer died) | backtop (BACK on the first page: the app handles it)
 // --atlcbe=tcp: a loopback TCP control port instead, written to <data>/control.port (ATL's Java side).
 // addscript <js>: run on every new document (after the bridge shim) and now (addJavascriptInterface).
+// <js> of addscript and js may be a JSON string ("..."): a script of several lines.
 // Switches (after --atlcbe=<socket>): --data=<dir> (user data, logs) --group=<name> --app-path=<dir>
 //   --appid=<id> --url=<first url, optional> and any Chromium switch.
 //
@@ -367,7 +368,7 @@ S json_string(const char* p, const char* end) {
       }
       p += 4;
     } else {
-      out += c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c;  // \" \\ \/ and the rest as is
+      out += c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c == 'b' ? '\b' : c == 'f' ? '\f' : c;  // \" \\ \/ and the rest as is
     }
   }
   return out;
@@ -1034,6 +1035,8 @@ int owner_wait(void*) {
 }
 
 int leave(void*) { _exit(0); }
+// a script from ATL: itself, or as a JSON string when it may have several lines
+S script_of(const char* arg) { return *arg == '"' ? json_string(arg + 1, arg + strlen(arg)) : S(arg); }
 int run_cmd(void* p) {
   char* line = (char*)p;
   char* arg = strchr(line, ' ');
@@ -1046,15 +1049,15 @@ int run_cmd(void* p) {
     E.load_url(g_view, S(arg));
   } else if (!strcmp(line, "addscript")) {
     pthread_mutex_lock(&g_scripts_mu);
-    g_scripts += S(arg) + ";\n";
+    g_scripts += script_of(arg) + "\n;\n";
     pthread_mutex_unlock(&g_scripts_mu);
-    E.run_js(g_view, S(arg));  // and into the current document
+    E.run_js(g_view, script_of(arg));  // and into the current document
   } else if (!strcmp(line, "bg")) {  // bg <argb hex>: WebView.setBackgroundColor (0: transparent, the app shows through)
     unsigned c = (unsigned)strtoul(arg, nullptr, 16);
     if (E.bg)
       E.bg(g_view, (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, (c >> 24) & 0xff);
   } else if (!strcmp(line, "js")) {
-    E.run_js(g_view, S(arg));
+    E.run_js(g_view, script_of(arg));
   } else if ((!strcmp(line, "show") || !strcmp(line, "focus")) && !owner_on_screen()) {
     // the owner (ATL window) is not on screen yet: show once it is (owner_wait), else this window ends up under it
     g_show_wanted = true;
@@ -1119,10 +1122,7 @@ int run_cmd(void* p) {
     if (!store_cookies())
       logf("cookies: this engine has no call to store them");
   } else if (!strcmp(line, "quit")) {
-    // the page goes first: the engine writes a page's localStorage seconds late, or once no page uses it any more
     logf("quit");
-    if (g_view)
-      E.load_url(g_view, S("about:blank"));
     store_cookies();
     E.g_timeout_add(500, leave, nullptr);  // the engine writes on another thread and does not say when it is done
   }
@@ -1511,10 +1511,13 @@ extern "C" __attribute__((visibility("default"))) int atlcbe_main(int argc, char
                       "--ignore-gpu-blacklist", "--enable-threaded-compositing", "--enable-neva-ime",
                       "--autoplay-policy=no-user-gesture-required", "--force-low-end-device-mode",
                       "--enable-features=NetworkServiceInProcess2", "--user-agent-suffix=SmartTV",
-                      // no passkeys and no Bluetooth, as in Android's WebView: LG's engine offers both to pages, but
-                      // credentials.get({publicKey}) and bluetooth.getAvailability() are never answered, and Google's
-                      // sign-in page waits for the answer
-                      "--disable-blink-features=WebAuth,WebBluetooth"};
+                      // navigator.userAgentData says what the engine is (Chromium, webOS); it was there but empty
+                      "--enable-neva-user-agent-client-hints",
+                      // localStorage is written at once, not after 5 s: a sign-in just before the app was closed was lost
+                      "--enable-aggressive-domstorage-flushing",
+                      // no Bluetooth, as in Android's WebView: LG's engine offers it to pages, but
+                      // bluetooth.getAvailability() is never answered, and Google's sign-in page waits for the answer
+                      "--disable-blink-features=WebBluetooth"};
   for (const char* s : sw)
     args[na++] = s;
   static char a_nl[640];

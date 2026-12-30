@@ -44,6 +44,7 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Sign-in pages that load forever.** The TV's web engine offers Bluetooth and passkeys to web pages but never answers them. Google's page asks about Bluetooth as it opens, and loaded forever after the email. Pages are now told that there are none, as in Android's WebView. The page now goes on, but Google then refuses the sign-in ("This browser or app may not be secure"), so signing in with a Google account inside an app does not work on the TV. The same apps are reported to sign in on Android devices; there the page runs in Android's own WebView, here in LG's web engine, which presents itself as an LG TV. Google does not say why it refuses.
 - **Links that open a new window** crashed the web page inside an app: "open in a new window" links and forms, and scripts that open one. They now open in the same page, as in Android's WebView.
 - **Web pages inside apps get the browser name the app sets.** It was dropped, so a site could show its TV version or turn the page away.
+- **Apps can work with every web page.** Pages that forbid running text as a program (Google's and others) also shut out the app's own scripts, so an app got no answer from them.
 - **Questions a web page asks** (alert, confirm, prompt) reach the app. They were answered with "no" at once.
 - **Apps made of web pages** find the app's own functions from the first script on. They were missing for a moment, which could stop such an app at its start. Pages from the internet still have to wait that moment.
 

@@ -102,6 +102,7 @@ use the assembled tree. Patch numbers specify application order.
 | 2010 | A settings file is whole at every moment, also after a power cut |
 | 2020 | With the TV's web engine, an app's own pages keep their address, and with it their `localStorage` |
 | 2030 | With the TV's web engine, `CookieManager.setCookie` works, and the app's cookies without an expiry date stay |
+| 2040 | With the TV's web engine, an app's scripts also run on pages that refuse `eval()` (Trusted Types, Content-Security-Policy) |
 
 ## Read or compare the source
 

@@ -73,7 +73,8 @@ ua = ''
 for line in f:
     line = line.decode(errors='replace').rstrip('\n')
     cmd, _, arg = line.partition(' ')
-    print('fakecbe: cmd', cmd, arg[:600], flush=True)
+    if cmd in ('js', 'addscript') and arg.startswith('"'): arg = json.loads(arg)
+    print('fakecbe: cmd', cmd, arg[:600].replace('\n', ' '), flush=True)
     if cmd == 'cookies':
         if arg == 'clear':
             with writing: state['cookies'] = []
