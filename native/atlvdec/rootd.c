@@ -293,6 +293,16 @@ static int browse(int c, const char *url)
 	if (stat(ROOTD_PROFILE, &st) || st.st_dev == real.st_dev || chown(ROOTD_PROFILE, real.st_uid, real.st_gid) ||
 	    mkdir(ROOTD_PROFILE "/chrome", 0700) || chown(ROOTD_PROFILE "/chrome", real.st_uid, real.st_gid))
 		return -EIO; /* never the user's own */
+	/* it would ask at a page of a site that has an app on the TV whether to open that, and go away at either answer:
+	 * LG's own switch, off in a copy that only this browser sees */
+	static const char ask[] = "{\"enable_deeplink_app_popup\":\"off\",\"enable_deeplink_app_link\":\"off\",\"deeplink_app\":[]}\n";
+	char sites[300];
+	snprintf(sites, sizeof(sites), "%s/share/deeplink_app.json", dir);
+	int f = open(ROOTD_PROFILE "/sites", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (f >= 0 && !fchmod(f, 0644) && write(f, ask, sizeof(ask) - 1) == sizeof(ask) - 1 && mount(ROOTD_PROFILE "/sites", sites, NULL, MS_BIND, NULL))
+		fprintf(stderr, "rootd: %s: %s\n", sites, strerror(errno));
+	if (f >= 0)
+		close(f);
 	snprintf(arg, sizeof(arg), "{\"event\":\"launch\",\"reason\":\"undefined\",\"appId\":\"com.webos.app.browser\",\"parameters\":{\"target\":\"%s\"},"
 	         "\"interfaceVersion\":2,\"interfaceMethod\":\"registerApp\",\"@system_native_app\":true}", url);
 	signal(SIGCHLD, SIG_DFL);

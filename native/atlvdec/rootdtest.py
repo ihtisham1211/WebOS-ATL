@@ -79,7 +79,8 @@ static void put(const char *s) { FILE *f = fopen(P "/chrome/Default/Cookies", "w
 int main(int c, char **v) {
 	unlink(OUT ".close"); FILE *f = fopen(OUT, "w"); int n = -2; DIR *d = opendir(P "/chrome");
 	while (d && readdir(d)) n++;
-	fprintf(f, "%d %d %d %s", getuid(), getgid(), n, c > 1 ? v[1] : ""); fclose(f);
+	char q[200] = ""; FILE *s = fopen(B "/share/deeplink_app.json", "r"); if (s) { fgets(q, 200, s); fclose(s); }
+	fprintf(f, "%d %d %d %s %s", getuid(), getgid(), n, c > 1 ? v[1] : "", q); fclose(f);
 	signal(SIGTERM, on); mkdir(P "/chrome/Default", 0700); put("first");
 	for (int i = 0; i < 100 && !stop && access(OUT ".close", F_OK); i++) usleep(100000);
 	put("last"); return 0; }
@@ -88,11 +89,12 @@ int main(int c, char **v) {
 with tempfile.TemporaryDirectory() as d:
     os.chmod(d, 0o755)
     B, P = d + "/com.webos.app.browser", d + "/profile"
-    os.makedirs(P + "/chrome/Default"), os.mkdir(B), os.mkdir(d + "/out")
+    os.makedirs(P + "/chrome/Default"), os.makedirs(B + "/share"), os.mkdir(d + "/out")
+    open(B + "/share/deeplink_app.json", "w").write("LG's")
     open(P + "/chrome/Default/Cookies", "w").write("the user's own")
     for x in (P, P + "/chrome", P + "/chrome/Default", P + "/chrome/Default/Cookies", d + "/out"):
         os.chown(x, 5342, 5342)
-    subprocess.run(["gcc", "-xc", "-", "-o", B + "/chrome", '-DP="%s"' % P, '-DOUT="%s/out/b"' % d], input=BROWSER.encode(), check=True)
+    subprocess.run(["gcc", "-xc", "-", "-o", B + "/chrome", '-DB="%s"' % B, '-DP="%s"' % P, '-DOUT="%s/out/b"' % d], input=BROWSER.encode(), check=True)
     exe, gov = d + "/rootd", d + "/gov"
     open(d + "/main.c", "w").write('#include "%s/rootd.h"\n#include <stdarg.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\n'
         '/* EVIOCGBIT(EV_KEY): event250 has BTN_GAMEPAD, event251 the letter A, event252 every key (LG remote) */\n'
@@ -159,6 +161,7 @@ with tempfile.TemporaryDirectory() as d:
         check("sign-in: the cookies, and the last ones after the app's end", got == ["first", "last"], got)
         b = open(d + "/out/b").read()
         check("the browser: its own user, an empty profile, the address", b.startswith("5342 5342 0 {") and '"target":"%s"' % url in b, b)
+        check("it does not ask for the TV's apps; LG's file is as before", '_popup":"off"' in b and open(B + "/share/deeplink_app.json").read() == "LG's", b)
         check("the user's own profile is as before", open(P + "/chrome/Default/Cookies").read() == "the user's own" and os.listdir(P) == ["chrome"])
         time.sleep(.5)
         check("the app comes back", "applicationManager/launch" in open(d + "/luna.args").read(), open(d + "/luna.args").read())
