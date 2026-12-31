@@ -1,4 +1,4 @@
-From 3832bbb5266510cc82bdcfe9061fa1149bb08ea2 Mon Sep 17 00:00:00 2001
+From ce3ba80e0cd18796718c50bd26459d084e6baa5a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 19:29:25 -0600
 Subject: [PATCH] WebView: the engine is closed during a sign-in in the
@@ -7,12 +7,12 @@ Subject: [PATCH] WebView: the engine is closed during a sign-in in the
 Two engines at once took so much memory that webOS closed the waiting app, and the session with it. The browser stores its
 cookies up to half a minute late; its log has them at once.
 ---
- src/api-impl/android/webkit/CbeCookies.java | 85 ++++++++++++++++++---
+ src/api-impl/android/webkit/CbeCookies.java | 87 ++++++++++++++++++---
  src/api-impl/android/webkit/CbeEngine.java  | 48 ++++++------
- 2 files changed, 99 insertions(+), 34 deletions(-)
+ 2 files changed, 101 insertions(+), 34 deletions(-)
 
 diff --git a/src/api-impl/android/webkit/CbeCookies.java b/src/api-impl/android/webkit/CbeCookies.java
-index c969c0b..163b080 100644
+index c969c0b..caffa08 100644
 --- a/src/api-impl/android/webkit/CbeCookies.java
 +++ b/src/api-impl/android/webkit/CbeCookies.java
 @@ -17,9 +17,11 @@ import java.nio.charset.StandardCharsets;
@@ -64,7 +64,7 @@ index c969c0b..163b080 100644
  		File db = file(data);
  		SQLiteDatabase d = null;
  		try {
-@@ -256,8 +284,49 @@ final class CbeCookies {
+@@ -256,8 +284,51 @@ final class CbeCookies {
  			                                new DatabaseErrorHandler() {
  				                                public void onCorruption(SQLiteDatabase x) {}
  			                                });
@@ -98,8 +98,10 @@ index c969c0b..163b080 100644
 +				row.put("httponly", c.optBoolean("httponly") ? 1 : 0);
 +				row.put("samesite", site.startsWith("NO_") ? 0 : site.startsWith("LAX") ? 1 : site.startsWith("STRICT") ? 2 : -1);
 +				row.put("priority", priority.equals("low") ? 0 : priority.equals("high") ? 2 : 1);
-+				row.put("source_scheme", secure ? 2 : 0);
-+				row.put("source_port", secure ? 443 : -1);
++				// as the engine writes them (all come over https): it replaces and deletes only a row that has these three right
++				row.put("source_scheme", 2);
++				row.put("source_port", 443);
++				row.put("has_cross_site_ancestor", 1);
 +				d.execSQL("DELETE FROM cookies WHERE host_key=? AND name=? AND path=?", new Object[] {c.optString("domain"), c.optString("name"), c.optString("path")});
 +				StringBuilder names = new StringBuilder(), marks = new StringBuilder();
 +				Object[] values = new Object[columns.size()];
@@ -116,7 +118,7 @@ index c969c0b..163b080 100644
  			return true;
  		} catch (RuntimeException e) {
  			System.err.println(TAG + "cookies not added: " + e);
-@@ -270,16 +339,12 @@ final class CbeCookies {
+@@ -270,16 +341,12 @@ final class CbeCookies {
  
  	/* the number of stored cookies, -1 if the file could not be read */
  	static int count(File db) {
@@ -134,7 +136,7 @@ index c969c0b..163b080 100644
  				try {
  					return c.moveToFirst() ? c.getInt(0) : -1;
  				} finally {
-@@ -384,7 +449,7 @@ final class CbeCookies {
+@@ -384,7 +451,7 @@ final class CbeCookies {
  								seen = seen(data);
  							value = seen(seen, domain + "\t" + c.getString(cName) + "\t" + c.getString(cPath), enc);
  							if (value == null)
