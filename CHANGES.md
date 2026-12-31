@@ -30,7 +30,6 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Colours an app mixes itself** (lighter, darker, by hue) are the right ones.
 - **No hitch after a pause.** Two seconds without a key press threw away all letters, shapes and covers kept on the graphics chip, and the next press had to build them again. They now stay for 30 seconds.
 - **Animated icons show and move**, and so do pictures made of frames; volume and battery icons follow their level.
-- **Apps with styled drop-down lists start,** and so do apps that watch for new photos.
 - **Apps with Material's progress bar start** instead of closing at once.
 - **Animated icons no longer keep the processor busy.** Small animated icons were painted at their full size, often 1000x1000, for every frame.
 - **Letter-spaced text is whole.** The last letters of buttons and labels were cut or moved to a second line.
@@ -49,6 +48,16 @@ Release notes: the section of a version is the text of its GitHub release.
 - **Apps can work with every web page.** Pages that forbid running text as a program (Google's and others) also shut out the app's own scripts, so an app got no answer from them.
 - **Questions a web page asks** (alert, confirm, prompt) reach the app. They were answered with "no" at once.
 - **Apps made of web pages** find the app's own functions from the first script on. They were missing for a moment, which could stop such an app at its start. Pages from the internet still have to wait that moment.
+
+## 0.2.269
+
+A version for testing.
+
+- **Videos that change their quality.** At each change the sound was cut off for a moment, and the picture stayed one to three seconds behind it. The TV's player now goes on with the new size, and picture and sound stay together. If a TV's player does not take the new size, the video goes on as before.
+- **Pause and play.** After a pause early in a video the picture could stay up to half a second behind the sound. It no longer does.
+- **Adaptive streams.** Some streams could fail when they changed to a higher quality, because the space for a picture was too small.
+- **Apps that closed at the start.** Apps with a styled drop-down list, and apps that wait for new photos, now reach their first screen.
+- **Everything from 0.2.268**, so web pages inside apps on webOS 3 are still missing. If you need those there, stay on 0.2.267.
 
 ## 0.2.268
 
