@@ -70,6 +70,15 @@ def dialogs(js):  # case 6: what the page's alert, confirm and prompt do in CbeE
     typed = ask(903, '__dlg', {'t': 2, 'm': 'c', 'd': 'd'}).get('s')
     n = int(re.search(r'i:(\d+),v:r', js).group(1))
     emit('call 904 __jsr ' + json.dumps({'i': n, 'v': 'undefined %s %s' % (str(yes).lower(), typed)}))
+def webos11():
+    """a cookie of an earlier run as the engine of webOS 11 has it: encrypted with a key nobody has; the helper tells its value, a little later"""
+    p = os.path.join(data, 'user-data/Cookies')
+    if not os.path.exists(p): return
+    db = sqlite3.connect(p); r = db.execute("SELECT host_key, name, path, value FROM cookies WHERE name='SID' AND value<>''").fetchall()
+    for h, n, pa, v in r: db.execute("UPDATE cookies SET value='', encrypted_value=? WHERE host_key=? AND name=?", (b'\x01' * ((32 + len(v)) // 16 * 16 + 16), h, n))
+    db.commit(); db.close()
+    if r: threading.Timer(.4, lambda: open(os.path.join(data, 'user-data/atl-seen'), 'w').write(''.join('\t'.join(x) + '\n' for x in r))).start()
+webos11()
 rets = {}
 ua = ''
 for line in f:

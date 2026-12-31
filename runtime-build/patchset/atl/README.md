@@ -104,6 +104,7 @@ use the assembled tree. Patch numbers specify application order.
 | 2030 | With the TV's web engine, `CookieManager.setCookie` works, and the app's cookies without an expiry date stay |
 | 2040 | With the TV's web engine, an app's scripts also run on pages that refuse `eval()` (Trusted Types, Content-Security-Policy) |
 | 2050 | Rooted TV: Google's sign-in in the TV's own browser, its cookies in the app's web engine |
+| 2060 | Cookies that LG's engine of webOS 11 encrypts: `getCookie` takes their values from the helper |
 
 ## Read or compare the source
 

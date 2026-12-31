@@ -1,0 +1,127 @@
+From 3c61dd902c0e88114511e6c26bacb72f0e3bfeab Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 18:17:01 -0600
+Subject: [PATCH] android.webkit: cookies that LG's engine of webOS 11 encrypts
+
+It encrypts them in its file with a key of its own, so CookieManager.getCookie had null for every site with a stored cookie
+and an app that signs in in a WebView never got its session. The engine's log names them; the helper keeps them for the app
+(atl-seen), and a value the known key does not open is taken from there. Also: files of a cut off browser sign-in are removed.
+---
+ src/api-impl/android/webkit/CbeCookies.java | 55 ++++++++++++++++++---
+ src/api-impl/android/webkit/CbeEngine.java  |  4 +-
+ 2 files changed, 52 insertions(+), 7 deletions(-)
+
+diff --git a/src/api-impl/android/webkit/CbeCookies.java b/src/api-impl/android/webkit/CbeCookies.java
+index c2111c7..c969c0b 100644
+--- a/src/api-impl/android/webkit/CbeCookies.java
++++ b/src/api-impl/android/webkit/CbeCookies.java
+@@ -294,9 +294,45 @@ final class CbeCookies {
+ 		}
+ 	}
+ 
++	/* The values as the helper has seen them (atlcbe.cc, atl-seen): "host\tname\tpath" to value */
++	private static HashMap<String, String> seen(String data) {
++		HashMap<String, String> all = new HashMap<String, String>();
++		try {
++			for (String l : new String(new AtomicFile(new File(data, "user-data/atl-seen")).readFully(), StandardCharsets.UTF_8).split("\n")) {
++				int v = l.lastIndexOf('\t');
++				if (v > 0)
++					all.put(l.substring(0, v), l.substring(v + 1));
++			}
++		} catch (IOException e) {
++			// none yet
++		}
++		return all;
++	}
++
++	/* the value for enc, null if it can't be the one yet: its length does not fit */
++	private static String seen(HashMap<String, String> all, String key, byte[] enc) {
++		String v = all.get(key);
++		int n = v == null ? 0 : v.getBytes(StandardCharsets.UTF_8).length, blocks = enc.length / 16;
++		return v != null && ((n + 32) / 16 + 1 == blocks || n / 16 + 1 == blocks) ? v : null;
++	}
++
+ 	/* "name=value; name2=value2" as a request to url sends them, null if there are none. A cookie for url that can't be
+ 	 * read makes the whole answer null: an app would take a part of a sign-in for all of it. */
+-	static synchronized String get(String data, String url) {
++	static String get(String data, String url, boolean running) {
++		for (int i = running ? 20 : 0;; i--) {  // the engine tells the helper a moment after it has written its file
++			try {
++				return get(data, url);
++			} catch (Exception e) {
++				if (i <= 0 || !(e instanceof java.security.GeneralSecurityException || e instanceof IllegalStateException)) {
++					System.err.println(TAG + "cookies for " + Uri.parse(url).getHost() + " not read: " + e);
++					return null;
++				}
++				android.os.SystemClock.sleep(50);
++			}
++		}
++	}
++
++	private static synchronized String get(String data, String url) throws Exception {
+ 		File db = file(data);
+ 		Uri u = Uri.parse(url);
+ 		String host = u.getHost(), path = u.getPath();
+@@ -310,7 +346,8 @@ final class CbeCookies {
+ 		HashMap<String, JSONObject> mine = new HashMap<String, JSONObject>();
+ 		for (JSONObject c : ownFor(data, url, false))
+ 			mine.put(key(c), c);
+-		if (db != null) try {
++		if (db != null) {
++			HashMap<String, String> seen = null;
+ 			SQLiteDatabase d = open(db);
+ 			try {
+ 				Cursor c = d.rawQuery("SELECT * FROM cookies", null);
+@@ -339,7 +376,16 @@ final class CbeCookies {
+ 							continue;  // the app has set it since
+ 						mine.remove(key);
+ 						byte[] enc = c.getBlob(cEnc);
+-						String value = enc == null || enc.length == 0 ? c.getString(cValue) : decrypt(enc, domain);
++						String value = c.getString(cValue);
++						if (enc != null && enc.length > 0) try {
++							value = decrypt(enc, domain);
++						} catch (Exception e) {  // webOS 11: a key of LG's own
++							if (seen == null)
++								seen = seen(data);
++							value = seen(seen, domain + "\t" + c.getString(cName) + "\t" + c.getString(cPath), enc);
++							if (value == null)
++								throw e;
++						}
+ 						found.add(new Object[] {c.getString(cPath), c.getLong(cCreated), c.getString(cName) + "=" + value});
+ 					}
+ 				} finally {
+@@ -348,9 +394,6 @@ final class CbeCookies {
+ 			} finally {
+ 				d.close();
+ 			}
+-		} catch (Exception e) {
+-			System.err.println(TAG + "cookies for " + host + " not read: " + e);
+-			return null;
+ 		}
+ 		for (JSONObject c : mine.values()) {
+ 			if (c.optLong("exp") == 0 || c.optLong("exp") > System.currentTimeMillis())
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index 56d4b9f..24bdff0 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -124,6 +124,8 @@ final class CbeEngine {
+ 	private CbeEngine() throws Exception {
+ 		data = System.getenv("ATL_CBE_DATA");
+ 		new File(data).mkdirs();
++		new File(data, "browser-cookies").delete();  // of a sign-in the app's end has cut off
++		new File(data, "browser-session").delete();
+ 		File portFile = new File(data, "control.port");
+ 		portFile.delete();
+ 		ProcessBuilder pb = new ProcessBuilder(System.getenv("ATL_CBE_EXE"), "--atlcbe=tcp", "--data=" + data,
+@@ -223,7 +225,7 @@ final class CbeEngine {
+ 			for (int i = 0; i < tries && CbeCookies.changes(CbeCookies.file(data)) == before; i++)
+ 				android.os.SystemClock.sleep(20);
+ 		}
+-		return CbeCookies.get(data, u);
++		return CbeCookies.get(data, u, e != null && !e.closed);
+ 	}
+ 
+ 	/* the page that takes the app's cookies before the app's own (load), its script, and the app's page */
+-- 
+2.56.0
+

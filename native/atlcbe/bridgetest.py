@@ -7,6 +7,7 @@ store its cookies, no TV or web engine needed.
 
 Runs the real bridge and control socket, with this script as the page and as ATL: a connection closed without a
 whole request makes no call, and the calls before and after it are answered."""
+import json
 import os
 import socket
 import subprocess
@@ -31,7 +32,12 @@ int main(int argc, char** argv) {
     E.g_timeout_add = later;
     S url("https://a.b/");
     if (!strcmp(argv[2], "finished")) h_finished(nullptr, &url);
-    else if (!strcmp(argv[2], "parent")) { g_parent = getppid(); parent_watch(nullptr); }
+    else if (!strcmp(argv[2], "netlog")) {  // the engine's log on stdin
+      O.data = argv[3];
+      cookies_read();
+      netlog_reader((void*)0);
+      cookies_write();
+    } else if (!strcmp(argv[2], "parent")) { g_parent = getppid(); parent_watch(nullptr); }
     else run_cmd(strdup(argv[2]));
     puts("still here");
     return 0;
@@ -56,7 +62,19 @@ def main():
                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20).stdout.split("\n")).strip()
             print("%s cookies at %s: %s" % ("ok  " if got == want else "FAIL", what, got or "not stored"))
             bad += got != want
-        if bad:
+        os.mkdir(tmp + "/user-data")
+        seen = tmp + "/user-data/atl-seen"
+        with open(seen, "w") as f:
+            f.write("old.a\tk\t/\tkept\n.a.b\tgone\t/\tx\n")
+        def ev(name, value, **more):
+            return '{"params":%s,"phase":0,"type":9},\n' % json.dumps(dict({"domain": ".a.b", "is_persistent": True, "name": name, "path": "/", "sync_requested": True, "value": value}, **more), separators=(",", ":"))
+        log = (ev("sid", "one") + ev("sid", 'two "q" \u00e9<=') + ev("gone", "x", deletion_cause="explicit") + ev("tab", "a\tb") + ev("empty", "") +
+               '{"params":{"headers":["Set-Cookie: \\"sync_requested\\":1,\\"domain\\":\\"evil\\""]},"type":3},\n')
+        subprocess.run([exe, sock, "netlog", tmp], input=log.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        got = open(seen, encoding="utf-8").read()
+        ok = got == '.a.b\tempty\t/\t\n.a.b\tsid\t/\ttwo "q" \u00e9<=\nold.a\tk\t/\tkept\n' and os.stat(seen).st_mode & 0o777 == 0o600
+        print("%s cookies from the engine's log%s" % ("ok  " if ok else "FAIL", "" if ok else ": " + repr(got)))
+        if bad or not ok:
             return 1
         p = subprocess.Popen([exe, sock], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:

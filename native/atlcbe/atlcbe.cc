@@ -41,6 +41,7 @@
 #include <fcntl.h>
 #include <link.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -56,6 +57,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include <map>
 #include <string>
 
 typedef std::string S;
@@ -375,7 +377,71 @@ S json_string(const char* p, const char* end) {
   return out;
 }
 
+// The app's cookies as the engine has them, for ATL's CookieManager. LG's engine of webOS 11 encrypts them in its file
+// with a key of its own; its log names each one it loads, sets and deletes (--net-log-capture-mode=IncludeSensitive).
+// Kept in <data>/user-data/atl-seen, for this app's user only, as Android's WebView keeps them:
+// host, name, path, value, with tabs between. Nothing of it goes into our log.
+std::map<S, S> g_cookies;
+bool g_cookies_new = false;
+
+void cookies_read() {
+  FILE* f = fopen(S(O.data).append("/user-data/atl-seen").c_str(), "r");
+  char* l = nullptr;
+  size_t cap = 0;
+  ssize_t n;
+  while (f && (n = getline(&l, &cap, f)) > 0) {
+    char* v = l[n - 1] == '\n' ? strrchr(l, '\t') : nullptr;
+    if (v)
+      g_cookies[S(l, v - l)] = S(v + 1, l + n - 1);
+  }
+  free(l);
+  if (f)
+    fclose(f);
+}
+
+void cookies_write() {
+  S to = S(O.data).append("/user-data/atl-seen"), tmp = to + ".new";
+  unlink(tmp.c_str());
+  int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  FILE* f = fd < 0 ? nullptr : fdopen(fd, "w");
+  if (!f) {
+    logf("cookies: %s not written: %s", tmp.c_str(), strerror(errno));
+    return;
+  }
+  for (std::map<S, S>::iterator i = g_cookies.begin(); i != g_cookies.end(); ++i)
+    fprintf(f, "%s\t%s\n", i->first.c_str(), i->second.c_str());
+  bool ok = !ferror(f);
+  if (fclose(f) != 0 || !ok || rename(tmp.c_str(), to.c_str()) != 0)
+    logf("cookies: %s not written: %s", to.c_str(), strerror(errno));
+}
+
+// a text field of a log line; false if it is not there or would break a line of the file
+bool netlog_field(const char* l, size_t n, const char* key, S* out) {
+  const char* p = (const char*)memmem(l, n, key, strlen(key));
+  if (!p)
+    return false;
+  *out = json_string(p + strlen(key), l + n);
+  for (size_t i = 0; i < out->size(); ++i)
+    if ((unsigned char)(*out)[i] < 0x20)
+      return false;
+  return true;
+}
+
+void netlog_cookie(const char* l, size_t n) {
+  S host, name, path, value;  // a quote inside a value is escaped: these are the event's own fields
+  if (!memmem(l, n, "\"sync_requested\":", 17) || !netlog_field(l, n, "\"domain\":\"", &host) ||
+      !netlog_field(l, n, "\"name\":\"", &name) || !netlog_field(l, n, "\"path\":\"", &path))
+    return;
+  S key = host + "\t" + name + "\t" + path;
+  if (memmem(l, n, "\"deletion_cause\":", 17))
+    g_cookies.erase(key);
+  else if (netlog_field(l, n, "\"value\":\"", &value))
+    g_cookies[key] = value;
+  g_cookies_new = true;
+}
+
 void netlog_line(const char* l, size_t n) {
+  netlog_cookie(l, n);
   const char* end = l + n;
   for (const char* p = l; p + 11 < end; ++p) {
     // a response header string of the event's "headers" array: "Location: <url>" (HTTP/2: "location: <url>")
@@ -400,7 +466,14 @@ void* netlog_reader(void* arg) {
   static char buf[65536];
   S line;
   bool skip = false;  // a line over 1 MB (the log's first line, its constants): not looked at
+  long long written = now_ms();
   for (;;) {
+    struct pollfd more = {fd, POLLIN, 0};
+    if (g_cookies_new && (poll(&more, 1, 100) == 0 || now_ms() - written > 1000)) {
+      cookies_write();
+      g_cookies_new = false;
+      written = now_ms();
+    }
     ssize_t r = read(fd, buf, sizeof buf);
     if (r < 0 && errno == EINTR)
       continue;
@@ -447,6 +520,7 @@ bool netlog_start() {
     unlink(g_netlog_path);
     return false;
   }
+  cookies_read();
   pthread_t t;
   if (pthread_create(&t, nullptr, netlog_reader, (void*)(intptr_t)fd) != 0) {
     close(fd);
@@ -1538,6 +1612,7 @@ extern "C" __attribute__((visibility("default"))) int atlcbe_main(int argc, char
   if (netlog_start()) {  // server redirects to app links (see netlog_line)
     snprintf(a_nl, sizeof a_nl, "--log-net-log=%s", g_netlog_path);
     args[na++] = a_nl;
+    args[na++] = "--net-log-capture-mode=IncludeSensitive";  // with the cookies (netlog_cookie)
   }
   const char* verbose = getenv("ATLCBE_DEBUG");
   if (verbose && *verbose && *verbose != '0') {  // Extra logging: Chromium's info logs too (cbe.log)
