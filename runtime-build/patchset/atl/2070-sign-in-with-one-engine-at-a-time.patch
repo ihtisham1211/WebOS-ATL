@@ -1,0 +1,231 @@
+From 3832bbb5266510cc82bdcfe9061fa1149bb08ea2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 19:29:25 -0600
+Subject: [PATCH] WebView: the engine is closed during a sign-in in the
+ browser, whose cookies come from its log
+
+Two engines at once took so much memory that webOS closed the waiting app, and the session with it. The browser stores its
+cookies up to half a minute late; its log has them at once.
+---
+ src/api-impl/android/webkit/CbeCookies.java | 85 ++++++++++++++++++---
+ src/api-impl/android/webkit/CbeEngine.java  | 48 ++++++------
+ 2 files changed, 99 insertions(+), 34 deletions(-)
+
+diff --git a/src/api-impl/android/webkit/CbeCookies.java b/src/api-impl/android/webkit/CbeCookies.java
+index c969c0b..163b080 100644
+--- a/src/api-impl/android/webkit/CbeCookies.java
++++ b/src/api-impl/android/webkit/CbeCookies.java
+@@ -17,9 +17,11 @@ import java.nio.charset.StandardCharsets;
+ import java.security.MessageDigest;
+ import java.util.ArrayList;
+ import java.util.Arrays;
++import java.util.Collection;
+ import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.HashMap;
++import java.util.LinkedHashMap;
+ import java.util.Locale;
+ 
+ import javax.crypto.Cipher;
+@@ -245,8 +247,34 @@ final class CbeCookies {
+ 		return out;
+ 	}
+ 
+-	/* the cookies of another profile of the same engine, in place of its own of the same name; only while it does not run */
+-	static synchronized boolean add(String data, File from) {
++	/* The cookies of the TV's browser from its log's lines (rootd.c), null without a Google session among them. */
++	static Collection<JSONObject> session(File log) {
++		LinkedHashMap<String, JSONObject> all = new LinkedHashMap<String, JSONObject>();
++		boolean google = false;
++		try {
++			for (String l : new String(new AtomicFile(log).readFully(), StandardCharsets.UTF_8).split("\n")) {
++				JSONObject c;
++				try {
++					c = new JSONObject(l).getJSONObject("params");
++				} catch (JSONException e) {
++					continue;  // cut off
++				}
++				String key = c.optString("domain") + "\0" + c.optString("name") + "\0" + c.optString("path");
++				all.remove(key);
++				if (!c.has("deletion_cause"))
++					all.put(key, c);
++			}
++		} catch (IOException e) {
++			System.err.println(TAG + "the browser's cookies not read: " + e);
++		}
++		for (JSONObject c : all.values())
++			google |= c.optString("name").equals("SID") && c.optString("domain").equals(".google.com");
++		return google ? all.values() : null;
++	}
++
++	/* puts them in the engine's file, in place of its own of the same name; only while it does not run.
++	 * ponytail: the log has no expiry dates. A year, as Google's have, and a day for one that ends with the browser. */
++	static synchronized boolean add(String data, Collection<JSONObject> cookies) {
+ 		File db = file(data);
+ 		SQLiteDatabase d = null;
+ 		try {
+@@ -256,8 +284,49 @@ final class CbeCookies {
+ 			                                new DatabaseErrorHandler() {
+ 				                                public void onCorruption(SQLiteDatabase x) {}
+ 			                                });
+-			d.execSQL("ATTACH DATABASE ? AS b", new Object[] {from.getPath()});
+-			d.execSQL("INSERT OR REPLACE INTO main.cookies SELECT * FROM b.cookies");
++			ArrayList<String> columns = new ArrayList<String>();
++			Cursor q = d.rawQuery("SELECT * FROM cookies LIMIT 0", null);
++			columns.addAll(Arrays.asList(q.getColumnNames()));
++			q.close();
++			long now = (System.currentTimeMillis() + EPOCH_1601_MS) * 1000;
++			d.beginTransaction();
++			for (JSONObject c : cookies) {
++				boolean secure = c.optBoolean("secure"), stays = c.optBoolean("is_persistent");
++				String site = c.optString("same_site").toUpperCase(Locale.ROOT), priority = c.optString("priority").toLowerCase(Locale.ROOT);
++				HashMap<String, Object> row = new HashMap<String, Object>();
++				row.put("creation_utc", now++);  // unique in old versions
++				row.put("last_access_utc", now);
++				row.put("last_update_utc", now);
++				row.put("host_key", c.optString("domain"));
++				row.put("name", c.optString("name"));
++				row.put("path", c.optString("path"));
++				row.put("value", c.optString("value"));
++				row.put("encrypted_value", new byte[0]);
++				row.put("top_frame_site_key", "");
++				row.put("expires_utc", now + (stays ? 365 : 1) * 86400000000L);
++				row.put("has_expires", 1);
++				row.put("is_persistent", 1);
++				row.put("is_secure", secure ? 1 : 0);
++				row.put("secure", secure ? 1 : 0);
++				row.put("is_httponly", c.optBoolean("httponly") ? 1 : 0);
++				row.put("httponly", c.optBoolean("httponly") ? 1 : 0);
++				row.put("samesite", site.startsWith("NO_") ? 0 : site.startsWith("LAX") ? 1 : site.startsWith("STRICT") ? 2 : -1);
++				row.put("priority", priority.equals("low") ? 0 : priority.equals("high") ? 2 : 1);
++				row.put("source_scheme", secure ? 2 : 0);
++				row.put("source_port", secure ? 443 : -1);
++				d.execSQL("DELETE FROM cookies WHERE host_key=? AND name=? AND path=?", new Object[] {c.optString("domain"), c.optString("name"), c.optString("path")});
++				StringBuilder names = new StringBuilder(), marks = new StringBuilder();
++				Object[] values = new Object[columns.size()];
++				for (int i = 0; i < values.length; i++) {
++					names.append(i == 0 ? "" : ",").append(columns.get(i));
++					marks.append(i == 0 ? "?" : ",?");
++					values[i] = row.containsKey(columns.get(i)) ? row.get(columns.get(i)) : (Object)0;
++				}
++				d.execSQL("INSERT INTO cookies(" + names + ") VALUES(" + marks + ")", values);
++			}
++			d.setTransactionSuccessful();
++			d.endTransaction();
++			System.err.println(TAG + "sign-in: " + cookies.size() + " cookies added");
+ 			return true;
+ 		} catch (RuntimeException e) {
+ 			System.err.println(TAG + "cookies not added: " + e);
+@@ -270,16 +339,12 @@ final class CbeCookies {
+ 
+ 	/* the number of stored cookies, -1 if the file could not be read */
+ 	static int count(File db) {
+-		return count(db, "1");
+-	}
+-
+-	static int count(File db, String where) {
+ 		if (db == null)
+ 			return 0;
+ 		try {
+ 			SQLiteDatabase d = open(db);
+ 			try {
+-				Cursor c = d.rawQuery("SELECT count(*) FROM cookies WHERE " + where, null);
++				Cursor c = d.rawQuery("SELECT count(*) FROM cookies", null);
+ 				try {
+ 					return c.moveToFirst() ? c.getInt(0) : -1;
+ 				} finally {
+@@ -384,7 +449,7 @@ final class CbeCookies {
+ 								seen = seen(data);
+ 							value = seen(seen, domain + "\t" + c.getString(cName) + "\t" + c.getString(cPath), enc);
+ 							if (value == null)
+-								throw e;
++								throw new IllegalStateException(c.getString(cName) + " of " + domain + ": " + e);
+ 						}
+ 						found.add(new Object[] {c.getString(cPath), c.getLong(cCreated), c.getString(cName) + "=" + value});
+ 					}
+diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
+index 24bdff0..b024735 100644
+--- a/src/api-impl/android/webkit/CbeEngine.java
++++ b/src/api-impl/android/webkit/CbeEngine.java
+@@ -125,7 +125,6 @@ final class CbeEngine {
+ 		data = System.getenv("ATL_CBE_DATA");
+ 		new File(data).mkdirs();
+ 		new File(data, "browser-cookies").delete();  // of a sign-in the app's end has cut off
+-		new File(data, "browser-session").delete();
+ 		File portFile = new File(data, "control.port");
+ 		portFile.delete();
+ 		ProcessBuilder pb = new ProcessBuilder(System.getenv("ATL_CBE_EXE"), "--atlcbe=tcp", "--data=" + data,
+@@ -279,24 +278,19 @@ final class CbeEngine {
+ 		System.err.println(TAG + "sign-in: in the TV's browser");
+ 		new Thread("cbe-browser") {
+ 			public void run() {
+-				File now = new File(data, "browser-cookies"), session = new File(data, "browser-session");
+-				boolean have = false;
++				WebView v = quit();  // two engines at once are too much: webOS closed the waiting app for its memory
++				File now = new File(data, "browser-cookies");
++				java.util.Collection<JSONObject> session = null;
+ 				int r;
+-				while ((r = nativeBrowserCookies(browser, now.getPath())) == 1) {
+-					if (CbeCookies.count(now, "host_key='.google.com' AND name='SID'") <= 0)
+-						continue;
+-					if (!have)
+-						nativeBrowserEnd(browser, false);  // the browser stores the rest as it closes
+-					have = now.renameTo(session);
+-				}
++				while ((r = nativeBrowserCookies(browser, now.getPath())) == 1)
++					session = CbeCookies.session(now);
+ 				nativeBrowserEnd(browser, true);
+ 				now.delete();
++				boolean have = session != null;
+ 				System.err.println(TAG + "sign-in: browser closed (" + r + "), " + (have ? "with" : "no") + " session");
+ 				if (have || r != -125)  // ECANCELED: the user has gone Home or to another app
+ 					touch(front);
+-				if (have)
+-					restart(CbeEngine.this, session, then);
+-				session.delete();
++				restart(CbeEngine.this, v, session, then);
+ 				away.delete();
+ 			}
+ 		}.start();
+@@ -310,21 +304,27 @@ final class CbeEngine {
+ 		}
+ 	}
+ 
+-	/* the engine reads its cookies once, when it starts: so a new one, with those of file added */
+-	private static synchronized void restart(CbeEngine old, File file, final String then) {
+-		final WebView v = old.owner.get();
+-		if (old != instance || old.closed)
+-			return;
+-		old.owner = new WeakReference<WebView>(null);  // its end is not the page's
+-		old.send("quit", null);
+-		for (int i = 0; i < 50 && !old.closed; i++)
++	/* the engine ends, but not its page: the WebView that has it, for restart */
++	private WebView quit() {
++		WebView v = owner.get();
++		owner = new WeakReference<WebView>(null);
++		send("quit", null);
++		for (int i = 0; i < 50 && !closed; i++)
+ 			android.os.SystemClock.sleep(100);
+-		old.proc.destroy();
++		proc.destroy();
+ 		try {
+-			old.proc.waitFor();
++			proc.waitFor();
+ 		} catch (InterruptedException e) {
+ 		}
+-		CbeCookies.add(old.data, file);
++		return v;
++	}
++
++	/* a new engine with the page then, and more cookies: it reads them once, when it starts */
++	private static synchronized void restart(CbeEngine old, final WebView v, java.util.Collection<JSONObject> cookies, final String then) {
++		if (old != instance)
++			return;
++		if (cookies != null)
++			CbeCookies.add(old.data, cookies);
+ 		instance = null;
+ 		final CbeEngine e = get();
+ 		if (e != null) {
+-- 
+2.56.0
+

@@ -24,7 +24,7 @@ for l in sys.stdin:
     c = re.findall(r"document.cookie=\"(\w+)=", l)
     print("js " + " ".join(k for k in ("sid", "deep", "all", "late", "out") if k in c) if "cmd js" in l else re.sub(r"load \S+google\S+", "SIGN", re.sub(r"(127.0.0.1).*", r"\1", l.split("cmd ")[1].strip())), end="|")')
 [ "$got" = "$want" ] && echo "orders PASS" || { echo "orders FAIL $got"; bad=$((bad+1)); }
-ask='browser https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fshop.a.b%2F%3Fa%3D1&service=s end'
+ask='browser https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fshop.a.b%2F%3Fa%3D1&service=s'
 [ "$(cat $H/root.log)" = "$(printf '%s\n%s' "$ask" "$ask")" ] && echo "browser PASS" || { echo "browser FAIL $(cat $H/root.log)"; bad=$((bad+1)); }
 [ -e $H/cbe/owner.shown.front ] && [ ! -e $H/cbe/owner.shown.away ] && echo "window PASS" || { echo "window FAIL $(ls $H/cbe)"; bad=$((bad+1)); }
 [ -n "$o1" ] && [ "$o1" = "$o2" ] && echo "origin PASS $o1" || { echo "origin FAIL '$o1', then '$o2'"; bad=$((bad+1)); }

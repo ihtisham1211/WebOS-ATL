@@ -41,23 +41,23 @@ def usb(cls, *interfaces):  # an interface: its class, or (class, subclass, prot
 
 
 def browse(sock, url, end):
-    """the app's side of a sign-in: [reply or cookie file's content, ...] until the browser has ended"""
+    """the app's side of a sign-in: [cookie names of the log or an error, ...] until the browser has ended"""
     r, w = os.pipe()
     if os.fork() == 0:
         sys.excepthook = lambda *e: (print(*e, flush=True), os._exit(1))
         os.setgid(UID), os.setuid(UID)
         out = []
         s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        s.settimeout(15), s.connect(sock), s.send(b"browser " + url.encode())
+        s.settimeout(20), s.connect(sock), s.send(b"browser " + url.encode())
+        if end:  # the app goes away
+            time.sleep(1.5), os.write(w, b"[]"), os._exit(0)
         while True:
             m, anc, _, _ = s.recvmsg(4, socket.CMSG_SPACE(4))
             if not m:
                 break
             out.append(str(struct.unpack("i", m)[0]))
             for _, _, x in anc:
-                out[-1] = os.pread(array.array("i", x)[0], 99, 0).decode()
-                if end and len(out) == 1:
-                    s.send(b"end")
+                out[-1:] = [l.split('"name":"')[1].split('"')[0] for l in os.pread(array.array("i", x)[0], 9999, 0).decode().split("\n") if l]
         os.write(w, repr(out).encode())
         os._exit(0)
     os.wait(), os.close(w)
@@ -75,13 +75,16 @@ BROWSER = r"""
 #include <unistd.h>
 static volatile int stop;
 static void on(int s) { stop = s; }
-static void put(const char *s) { FILE *f = fopen(P "/chrome/Default/Cookies", "w"); fputs(s, f); fclose(f); }
+static FILE *net;
+static void put(const char *s) { fprintf(net, "%070000d\n{\"params\":{\"x\":1}},\n{\"name\":\"%s\",\"sync_requested\":true},\n", 1, s); fflush(net); }
 int main(int c, char **v) {
 	unlink(OUT ".close"); FILE *f = fopen(OUT, "w"); int n = -2; DIR *d = opendir(P "/chrome");
 	while (d && readdir(d)) n++;
 	char q[200] = ""; FILE *s = fopen(B "/share/deeplink_app.json", "r"); if (s) { fgets(q, 200, s); fclose(s); }
 	fprintf(f, "%d %d %d %s %s", getuid(), getgid(), n, c > 1 ? v[1] : "", q); fclose(f);
-	signal(SIGTERM, on); mkdir(P "/chrome/Default", 0700); put("first");
+	if (c < 4 || strcmp(v[2], "--log-net-log=" P "/net") || strcmp(v[3], "--net-log-capture-mode=IncludeSensitive")) { puts("the user's"); net = fopen("/dev/null", "w"); }
+	else net = fopen(v[2] + 14, "w");
+	signal(SIGTERM, on); put("first"); if (!access(OUT ".sid", F_OK)) { fputs("{\"domain\":\".google.com\",\"name\":\"SID\",\"sync_requested\":true},\n", net); fflush(net); }
 	for (int i = 0; i < 100 && !stop && access(OUT ".close", F_OK); i++) usleep(100000);
 	put("last"); return 0; }
 """
@@ -102,7 +105,7 @@ with tempfile.TemporaryDirectory() as d:
         'char l[40], p[99] = ""; snprintf(l, 40, "/proc/self/fd/%%d", fd); if (readlink(l, p, 98) < 0) return -1;\n'
         'if (strstr(p, "event252")) memset(k, 255, 0x2ff / 8); else if (strstr(p, "event250")) k[0x130 / 8] = 1; else k[30 / 8] = 64; return 0; }\n'
         'int main(int c, char **v) { return rootd_main(c, v); }\n' % HERE)
-    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-U_TIME_BITS", "-U_FILE_OFFSET_BITS", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, '-DROOTD_BROWSER="%s/chrome"' % B, '-DROOTD_PROFILE="%s"' % P, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
+    subprocess.check_call(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-U_TIME_BITS", "-U_FILE_OFFSET_BITS", "-DROOTD_TEST", "-Dioctl=fake_ioctl", '-DROOTD_CPU="%s"' % gov, '-DROOTD_SYS="%s/sys"' % d, '-DROOTD_BROWSER="%s/chrome"' % B, '-DROOTD_PROFILE="%s"' % P, '-DROOTD_LOG="%s/log"' % d, "-o", exe, d + "/main.c", HERE + "/rootd.c"])
     # the TV's screen state: luna-send prints what is written into the pipe, and ends with its stdin
     os.mkfifo(d + "/power")
     open(d + "/luna-send", "w").write('#!/bin/sh\necho "$@" >> %s/luna.args\ncase "$1" in -n) case "$*" in *closeBy*) touch %s/out/b.close;; *getForeground*) cat %s/front; exit;; esac; echo; exit;; esac\ncat <> %s/power &\ncat > /dev/null\nkill $!\necho end >> %s/luna.end\n' % (d, d, d, d, d))
@@ -157,8 +160,9 @@ with tempfile.TemporaryDirectory() as d:
         check("another user: no answer", ask(sock, bus + "/001", UID + 1) in ("no reply", "[Errno 104] Connection reset by peer", "[Errno 32] Broken pipe"), ask(sock, bus + "/001", UID + 1))
         check("still there", ask(sock, bus + "/001") == "0 fd 1201")
         url = "https://accounts.google.com/ServiceLogin?continue=x"
-        got = browse(sock, url, True)
-        check("sign-in: the cookies, and the last ones after the app's end", got == ["first", "last"], got)
+        threading.Timer(2.5, lambda: open(d + "/out/b.close", "w").close()).start()  # the user closes it
+        got = browse(sock, url, False)
+        check("sign-in: the cookies, with those of its end", got == ["first", "last"], got)
         b = open(d + "/out/b").read()
         check("the browser: its own user, an empty profile, the address", b.startswith("5342 5342 0 {") and '"target":"%s"' % url in b, b)
         check("it does not ask for the TV's apps; LG's file is as before", '_popup":"off"' in b and open(B + "/share/deeplink_app.json").read() == "LG's", b)
@@ -171,7 +175,8 @@ with tempfile.TemporaryDirectory() as d:
         mine = subprocess.Popen([B + "/chrome"], user=5342)  # the user's own runs: closed as the user closes it
         time.sleep(.5)
         threading.Thread(target=mine.wait).start()
-        got = browse(sock, url, True)
+        threading.Timer(2.5, lambda: open(d + "/out/b.close", "w").close()).start()  # the user closes it
+        got = browse(sock, url, False)
         check("the user's own browser is closed first, in the normal way", mine.returncode == 0 and got == ["first", "last"], (mine.returncode, got))
         def fronts(*ids):  # what is in front, 3 s each
             for i in ids:
@@ -188,9 +193,28 @@ with tempfile.TemporaryDirectory() as d:
             back = "applicationManager/launch" in open(d + "/luna.args").read()
             check(name, got == want and 5 < time.time() - t0 < 9.5 and back == (len(want) == 2), (got, back, time.time() - t0))
             time.sleep(1)
+        def opened(*sites):  # what webOS logs, a second for each
+            for i in sites:
+                time.sleep(1)
+                open(d + "/log", "a").write('T user.info chrome [] com.webos.app.browser NL_URL_OPEN {"url":"%s","visible":"%s"} \n' % i)
+        opened(("old.example.com", "true"))  # before this sign-in
+        threading.Thread(target=opened, args=(("accounts.google.com", "true"), ("gds.google.com", "true"), ("accounts.youtube.com", "true"), ("music.example.com", "false"), ("music.example.com", "true"))).start()
+        t0 = time.time()
+        got = browse(sock, url, False)
+        check("over once a page is not Google's: half a minute before the browser stores its cookies", got == ["first", "last"] and 5.5 < time.time() - t0 < 8, (got, time.time() - t0))
+        time.sleep(1)  # the last one has ended
+        open(d + "/out/b.sid", "w").close()
+        t0 = time.time()
+        got2 = browse(sock, url, False)
+        os.remove(d + "/out/b.sid")
+        check("over ten seconds after the session is there, whatever webOS logs", got2 == ["first", "SID", "last"] and 9 < time.time() - t0 < 12, (got2, time.time() - t0))
         threading.Thread(target=fronts, args=("other", "com.webos.app.browser", "com.webos.app.screensaver", "")).start()
         got = browse(sock, url, False)
         check("not before the browser is there, nor by the screen saver", got == ["first", "last"], got)
+        t0 = time.time()
+        browse(sock, url, True)
+        time.sleep(1.5)
+        check("the app is gone: so is the browser", subprocess.run(["pgrep", "-f", B + "/chrome"], stdout=subprocess.DEVNULL).returncode == 1)
         check("still there after a sign-in", ask(sock, bus + "/001") == "0 fd 1201")
         app2 = subprocess.Popen(["sleep", "60"], preexec_fn=lambda: os.setuid(UID))
         time.sleep(.2)

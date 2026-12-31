@@ -105,6 +105,7 @@ use the assembled tree. Patch numbers specify application order.
 | 2040 | With the TV's web engine, an app's scripts also run on pages that refuse `eval()` (Trusted Types, Content-Security-Policy) |
 | 2050 | Rooted TV: Google's sign-in in the TV's own browser, its cookies in the app's web engine |
 | 2060 | Cookies that LG's engine of webOS 11 encrypts: `getCookie` takes their values from the helper |
+| 2070 | Sign-in in the TV's browser: the app's engine is closed meanwhile, the cookies come from the browser's log at once |
 
 ## Read or compare the source
 

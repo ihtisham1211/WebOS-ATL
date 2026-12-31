@@ -32,6 +32,7 @@
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <linux/input.h>
 
@@ -46,6 +47,7 @@
 #ifndef ROOTD_BROWSER
 #define ROOTD_BROWSER "{/mnt/otncabi,}/usr/palm/applications/com.webos.app.browser/chrome"
 #define ROOTD_PROFILE "/mnt/lg/cache/webbrowser" /* the browser knows no other place */
+#define ROOTD_LOG "/var/log/messages"
 #endif
 
 static int usb_on;
@@ -189,36 +191,42 @@ static int browser_runs(void)
 	return found;
 }
 
-/* the profile's cookie files that have changed, whole (no write is going on), as copies in memory */
-static int send_cookies(int c)
+/* The browser's own log (--log-net-log) names each cookie as it is set or deleted, one event a line: those lines, for the app,
+ * into out. Its cookie file has them up to half a minute later, and not at all when the browser is stopped. 1: signed in */
+static int read_net(int net, int out)
 {
-	static struct timespec seen[8];
-	glob_t g;
-	int ok = 1;
-	if (glob(ROOTD_PROFILE "/chrome/{Default,Storage/ext/*/def}/{,Network/}Cookies", GLOB_BRACE, NULL, &g))
-		return 1;
-	for (size_t i = 0; i < g.gl_pathc && i < 8 && ok; i++) {
-		char journal[512], b[16384];
-		struct stat st, j, after;
-		snprintf(journal, sizeof(journal), "%s-journal", g.gl_pathv[i]);
-		int f = open(g.gl_pathv[i], O_RDONLY | O_CLOEXEC | O_NOFOLLOW), m = -1;
-		if (f >= 0 && !fstat(f, &st) && S_ISREG(st.st_mode) && memcmp(&st.st_mtim, &seen[i], sizeof(st.st_mtim)) &&
-		    (stat(journal, &j) || !j.st_size) && (m = (int)syscall(SYS_memfd_create, "cookies", 1u /* MFD_CLOEXEC */)) >= 0) {
-			ssize_t n;
-			while ((n = read(f, b, sizeof(b))) > 0 && write(m, b, (size_t)n) == n)
-				;
-			if (!n && !fstat(f, &after) && !memcmp(&after.st_mtim, &st.st_mtim, sizeof(st.st_mtim)) && (stat(journal, &j) || !j.st_size)) {
-				seen[i] = st.st_mtim;
-				ok = reply(c, 0, m);
+	static char b[65536];
+	static size_t n;
+	static int skip; /* in a line that does not fit: no cookie */
+	int yes = 0;
+	ssize_t r;
+	while ((r = read(net, b + n, sizeof(b) - 1 - n)) > 0) {
+		char *l = b, *e;
+		b[n += (size_t)r] = 0;
+		for (; (e = memchr(l, '\n', n - (size_t)(l - b))); l = e + 1) {
+			*e = 0;
+			if (!skip && strstr(l, "\"sync_requested\":")) {
+				*e = '\n';
+				if (write(out, l, (size_t)(e - l) + 1) < 0)
+					return -1;
+				*e = 0;
+				yes |= strstr(l, "\"name\":\"SID\"") && strstr(l, "\"domain\":\".google.com\"") && !strstr(l, "\"deletion_cause\":");
 			}
+			skip = 0;
 		}
-		if (m >= 0)
-			close(m);
-		if (f >= 0)
-			close(f);
+		n -= (size_t)(l - b);
+		memmove(b, l, n);
+		if (n == sizeof(b) - 1)
+			n = 0, skip = 1;
 	}
-	globfree(&g);
-	return ok;
+	return yes;
+}
+
+static long long now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
 
 /* this app's id: the name of the folder it is installed in (ID/bin/run); "" if there is none */
@@ -258,7 +266,34 @@ static int in_front(void)
 	return !strcmp(id, "com.webos.app.browser") ? 'b' : !strcmp(id, app_id()) ? 'a' : 'o';
 }
 
-/* The TV's browser at url, until it is closed, the app hangs up or the user goes elsewhere (Home: -ECANCELED, else nothing
+/* The browser shows a page that is not Google's: the sign-in is over. webOS logs the site of each page (its name only) */
+static int signed_in(int log)
+{
+	static char b[8192];
+	static size_t n;
+	int yes = 0;
+	ssize_t r;
+	while ((r = read(log, b + n, sizeof(b) - 1 - n)) > 0) {
+		char *l = b, *e, *u;
+		b[n += (size_t)r] = 0;
+		for (; (e = strchr(l, '\n')); l = e + 1) {
+			*e = 0;
+			if (!strstr(l, " com.webos.app.browser NL_URL_OPEN ") || !strstr(l, "\"visible\":\"true\"") || !(u = strstr(l, "\"url\":\"")))
+				continue;
+			u[7 + strcspn(u + 7, "\"")] = 0;
+			u += 7;
+			size_t k = strlen(u);
+			yes |= strchr(u, '.') && strncmp(u, "accounts.", 9) && (k < 11 || strcmp(u + k - 11, ".google.com"));
+		}
+		n -= (size_t)(l - b);
+		memmove(b, l, n);
+		if (n == sizeof(b) - 1)
+			n = 0;
+	}
+	return yes;
+}
+
+/* The TV's browser at url, until the sign-in is over, it is closed, the app hangs up or the user goes elsewhere (Home: -ECANCELED, else nothing
  * would show the app, which waits behind it, again); in a process of its own. The profile is a file system in
  * memory over the real one's folder, seen by this process and the browser only, and gone with them. */
 static int browse(int c, const char *url)
@@ -305,6 +340,13 @@ static int browse(int c, const char *url)
 		close(f);
 	snprintf(arg, sizeof(arg), "{\"event\":\"launch\",\"reason\":\"undefined\",\"appId\":\"com.webos.app.browser\",\"parameters\":{\"target\":\"%s\"},"
 	         "\"interfaceVersion\":2,\"interfaceMethod\":\"registerApp\",\"@system_native_app\":true}", url);
+	int log = open(ROOTD_LOG, O_RDONLY | O_CLOEXEC);
+	if (log >= 0)
+		lseek(log, 0, SEEK_END);
+	int net = -1, got = (int)syscall(SYS_memfd_create, "cookies", 1u /* MFD_CLOEXEC */);
+	if (got < 0 || mkfifo(ROOTD_PROFILE "/net", 0600) || chown(ROOTD_PROFILE "/net", real.st_uid, real.st_gid) ||
+	    (net = open(ROOTD_PROFILE "/net", O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
+		return -EIO;
 	signal(SIGCHLD, SIG_DFL);
 	pid_t parent = getpid(), b = fork();
 	if (b < 0)
@@ -330,26 +372,39 @@ static int browse(int c, const char *url)
 		clearenv();
 		setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1), setenv("HOME", ROOTD_PROFILE, 1), setenv("LD_LIBRARY_PATH", lib, 1);
 		setenv("XDG_RUNTIME_DIR", "/tmp/xdg", 1), setenv("XDG_DIR", "/tmp/xdg", 1), setenv("WAYLAND_DISPLAY", "wayland-0", 1);
-		execl(exe, exe, arg, (char *)NULL);
+		execl(exe, exe, arg, "--log-net-log=" ROOTD_PROFILE "/net", "--net-log-capture-mode=IncludeSensitive", (char *)NULL);
 		_exit(127);
 	}
-	struct pollfd p = {c, POLLIN, 0};
-	int front = 0, seen = 0, left = 0;
-	for (n = 1; !stop && left < 2 && !waitpid(b, NULL, WNOHANG) && !poll(&p, 1, 500); n++) { /* anything from the app: it has what it needs, or is gone */
-		send_cookies(c);
-		if (n % 4)
+	struct pollfd p[2] = {{c, POLLIN, 0}, {net, POLLIN, 0}};
+	int front = 0, seen = 0, left = 0, over = 0, in = 0;
+	long long tick = now_ms() + 500;
+	for (n = 1; !stop && left < 2 && over < 3 && in < 20 && !waitpid(b, NULL, WNOHANG);) {
+		long long wait = tick - now_ms();
+		poll(p, 2, wait > 0 ? (int)wait : 0);
+		if (p[0].revents) /* the app is gone */
+			break;
+		if (read_net(net, got) > 0 && !in)
+			in = 1;
+		if (now_ms() < tick)
+			continue;
+		tick += 500;
+		if (over || (log >= 0 && signed_in(log))) /* a second for what the page itself sets */
+			over++;
+		if (in) /* ten seconds, should webOS not log the page */
+			in++;
+		if (n++ % 4)
 			continue;
 		front = in_front();
 		seen |= front == 'b';
 		left = seen && (front == 'a' || front == 'o') ? left + 1 : 0;
 	}
-	recv(c, arg, sizeof(arg), MSG_DONTWAIT); /* closed with something unread, the last answers would not arrive */
-	kill(b, SIGTERM); /* it stores its cookies then */
+	kill(b, SIGTERM);
 	for (n = 0; n < 50 && !waitpid(b, NULL, WNOHANG); n++)
-		usleep(100000);
+		read_net(net, got), usleep(100000);
 	if (n == 50)
 		kill(b, SIGKILL), waitpid(b, NULL, 0);
-	send_cookies(c);
+	read_net(net, got);
+	reply(c, 0, got);
 	return left == 2 && front == 'o' ? -ECANCELED : 0;
 }
 
@@ -385,6 +440,10 @@ static void serve(int c, uid_t uid)
 			int rc = browse(c, path + 8);
 			if (rc)
 				reply(c, rc, -1);
+			shutdown(c, SHUT_WR); /* closed with something of the app's unread, it would lose the last answers */
+			struct pollfd p = {c, POLLIN, 0};
+			while (poll(&p, 1, 2000) > 0 && recv(c, path, sizeof(path), 0) > 0)
+				;
 			close(c);
 			if (!rc && !kill(app, 0))
 				app_front();
