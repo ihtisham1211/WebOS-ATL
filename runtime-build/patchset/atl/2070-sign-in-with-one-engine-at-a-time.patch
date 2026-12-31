@@ -1,4 +1,4 @@
-From ce3ba80e0cd18796718c50bd26459d084e6baa5a Mon Sep 17 00:00:00 2001
+From b0ed76679099de0ad21d4cd9e6fdaa7656cfd873 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 19:29:25 -0600
 Subject: [PATCH] WebView: the engine is closed during a sign-in in the
@@ -8,8 +8,8 @@ Two engines at once took so much memory that webOS closed the waiting app, and t
 cookies up to half a minute late; its log has them at once.
 ---
  src/api-impl/android/webkit/CbeCookies.java | 87 ++++++++++++++++++---
- src/api-impl/android/webkit/CbeEngine.java  | 48 ++++++------
- 2 files changed, 101 insertions(+), 34 deletions(-)
+ src/api-impl/android/webkit/CbeEngine.java  | 52 ++++++------
+ 2 files changed, 103 insertions(+), 36 deletions(-)
 
 diff --git a/src/api-impl/android/webkit/CbeCookies.java b/src/api-impl/android/webkit/CbeCookies.java
 index c969c0b..caffa08 100644
@@ -146,7 +146,7 @@ index c969c0b..caffa08 100644
  						found.add(new Object[] {c.getString(cPath), c.getLong(cCreated), c.getString(cName) + "=" + value});
  					}
 diff --git a/src/api-impl/android/webkit/CbeEngine.java b/src/api-impl/android/webkit/CbeEngine.java
-index 24bdff0..b024735 100644
+index 24bdff0..846e1ec 100644
 --- a/src/api-impl/android/webkit/CbeEngine.java
 +++ b/src/api-impl/android/webkit/CbeEngine.java
 @@ -125,7 +125,6 @@ final class CbeEngine {
@@ -228,6 +228,24 @@ index 24bdff0..b024735 100644
  		instance = null;
  		final CbeEngine e = get();
  		if (e != null) {
+@@ -1242,8 +1242,6 @@ final class CbeEngine {
+ 			cookiesStale = true;
+ 		if (cookieEvent(ev, arg))
+ 			return;
+-		if (ev.equals("finished") && arg.startsWith(SIGN_IN + "v3/signin/identifier"))
+-			browserSignIn(arg);
+ 		post(new Runnable() {
+ 			public void run() {
+ 				WebView v = owner.get();
+@@ -1262,6 +1260,8 @@ final class CbeEngine {
+ 						url = u;
+ 					v.internalLoadChanged(3, url);
+ 					v.internalProgressChanged(100);
++					if (arg.startsWith(SIGN_IN + "v3/signin/identifier"))
++						browserSignIn(arg);  // last: the engine ends, and with it what the app has not been told yet
+ 					break;
+ 				}
+ 				case "failed": {
 -- 
 2.56.0
 
